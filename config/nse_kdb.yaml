@@ -1,0 +1,118 @@
+# vpin_math multi-stock config (mirrors VPIN_Latent: common defaults + stock
+# list, resolved per symbol by pipeline.load_run_config).
+# Run all:    python src/run.py --config config/nse_kdb.yaml
+# Run subset: python src/run.py --config config/nse_kdb.yaml --symbols RELIANCE,TCS
+defaults:
+  data:
+    source: kdb
+    host: localhost
+    port: 5002
+    start: "03012022"          # COMMON start/end for every stock (ddmmyyyy, inclusive)
+    end: "07092022"
+    session_start: "09:15:00"  # IST (= 03:45 UTC)
+    session_end: "15:30:00"
+    include_session_end: true
+  clocks:
+    intervals: ["1min", "5min", "15min"]
+    derive_bucket_params: true   # day-1 derived targets (VPIN method), held fixed
+    session_minutes_per_day: 375
+    multifractal_base_interval: "1min"
+    multifractal_scales: [1, 5, 15]
+    multifractal_proxy: trade_count
+  bvc:
+    cdf_method: normal           # or student_t
+    volatility_window: 50        # past-only
+    volatility_min_periods: 20
+    student_t_df: 5.0
+  marks:
+    trim_quantiles: null         # e.g. [0.001, 0.999] to winsorise the MOMENT estimate only
+    # m1/m2: leave unset -> estimated from raw unsigned trade sizes (recommended).
+  model:
+    series: ["volume_1min", "volume_5min", "volume_15min"]  # fixed-volume clock (req §6/§10)
+    calibration_days_first: 5    # first 5 trading days only; rest filtered OOS with fixed params
+    validation_days: 5           # chronological day splits AFTER calibration (never row-shuffled)
+    test_days: 5
+    model: M4                    # M0..M4 nested (req §15)
+    filter_method: ukf           # ukf (default) or ekf benchmark
+    time_unit: minutes           # kappa is per-minute; dt derived within symbol-day
+    r_d: 0.0                     # FIXED BVC/measurement variance; exercise as sensitivity grid
+    r_delta_init: 0.1
+    min_observations: 100
+    maxiter: 200
+    n_starts: 4                  # deterministic seeded multi-start L-BFGS-B
+    seed: 42
+    reset_daily: true            # filter re-initialised at stationary mean each day
+    progress: true               # print optimiser progress (per start / every N iterations)
+    progress_every: 10
+    forecasts:                   # block-anchor h=1/5/15 on normalised imbalance y=D_hat/volume
+      horizons: [1, 5, 15]
+      y_col: signed_imbalance
+      dt_mode: actual            # actual realised dt clock ("median" = constant median dt step)
+      breach_quantile: 0.90      # causal rolling q90 of |deviation_h{h}|
+      breach_window: 250
+      breach_min_periods: 50
+    # initial: {}                # optional overrides (x_bar, kappa_x, ...) -- starts, not estimates
+  rolling:
+    windows: [50]
+    min_periods: 50
+    reset_daily: false           # rolling SOI/VPIN are derived outputs; never fitted
+  diagnostics:
+    acf_lags: 10
+  output:
+    root: result                 # per-symbol runs append /<TICKER>
+    save_intermediate: true
+    save_plots: true
+    save_horizon_plots: true     # per-series h=1/5/15 forecast-vs-actual figures
+    display_timezone: Asia/Kolkata
+
+# Stock list copied from C:\GIT\VPIN\NSE_engine\tickers.txt (same as VPIN_Latent).
+symbols:
+  - ADANIENT
+  - ADANIPORTS
+  - APOLLOHOSP
+  - ASIANPAINT
+  - AXISBANK
+  - BAJAJ-AUTO
+  - BAJFINANCE
+  - BAJAJFINSV
+  - BEL
+  - BHARTIARTL
+  - BSE
+  - CIPLA
+  - COALINDIA
+  - DRREDDY
+  - EICHERMOT
+  - ETERNAL
+  - GRASIM
+  - HCLTECH
+  - HDFCBANK
+  - HDFCLIFE
+  - HINDUNILVR
+  - ICICIBANK
+  - INFY
+  - INDIGO
+  - ITC
+  - JIOFIN
+  - JSWSTEEL
+  - KOTAKBANK
+  - LT
+  - M&M
+  - MARUTI
+  - MAXHEALTH
+  - NESTLEIND
+  - NTPC
+  - ONGC
+  - POWERGRID
+  - RELIANCE
+  - SBILIFE
+  - SHRIRAMFIN
+  - SBIN
+  - SUNPHARMA
+  - TCS
+  - TATACONSUM
+  - TMPV
+  - TATASTEEL
+  - TECHM
+  - TITAN
+  - TRENT
+  - ULTRACEMCO

@@ -79,6 +79,9 @@ target/
 # Jupyter Notebook
 .ipynb_checkpoints
 
+# Generated pipeline outputs (parquets/plots) -- never commit
+result/
+
 # IPython
 profile_default/
 ipython_config.py
