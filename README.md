@@ -36,7 +36,7 @@ Flat modules under `src/` (add `src` to `sys.path`, import directly):
 | `imbalance.py` | Rolling SOI (signed, primary) and VPIN-style (absolute, secondary) |
 | `forecasts.py` | Block-anchor forecasts h=1/5/15 on normalised imbalance + causal q90 deviation breaches |
 | `simulation.py` | Synthetic OU–Poisson DGP + parameter-recovery experiments |
-| `diagnostics.py` | Residual/activity/state/rolling/OOS diagnostic tables |
+| `diagnostics.py` | Level diagnostics L1 activity → L2 directional → L3 buy/sell volumes → L4 imbalance → L5 rolling SOI/VPIN-style, plus roll-up summary |
 | `plots.py` | Price/state/duration/rolling/residual/return panels (gapless bucket axis) |
 | `pipeline.py` | `run_pipeline(config)` orchestration + `EXAMPLE_CONFIG` + multi-symbol loader |
 
@@ -63,6 +63,11 @@ pip install pytest # tests only
 
 python src/run.py --config config/nse_kdb.yaml --symbols RELIANCE --no-plots
 python src/run.py --symbols RELIANCE --start 03012022 --end 20012022 --out result/cli_run
+
+# Batch (e.g. 10 tickers): per-ticker tree under results/<TICKER>/ with
+# parquet frames, CSV twins (filtered/rolling/parameters/forecast_scores),
+# PNG plots (incl. plots/returns/), plus results/batch_summary.csv + manifest.json
+python src/run.py --config config/nse_kdb.yaml --symbols RELIANCE,TCS,INFY --out results
 python -m pytest tests -q
 ```
 
@@ -86,6 +91,11 @@ print({k: len(v) for k, v in results["ou_poisson"].items()})
   derives targets from the first trading day only (VPIN method).
 - **Marks**: `m1, m2` are estimated from raw unsigned trade sizes and held
   fixed during structural estimation (or set explicitly in `marks:`).
+- **Activity anchor**: `model.c_delta_mode="anchored"` (default) fixes
+  $c_\Delta=\log(V^{target}/m_1)$ from the bucket target, anchoring
+  $\Delta m_1 e^A\approx V^{target}$ (physical arrivals); `"free"` estimates
+  $c_\Delta$ jointly (legacy variant). Validate with
+  `diagnostics.activity_validation` (ratios should centre on 1).
 - **`R_D`**: fixed BVC/measurement-variance sensitivity parameter
   (`model.r_d`), exercised over a grid in Phase 2 — not freely estimated.
 - **Calibration**: first `model.calibration_days_first` trading days

@@ -42,6 +42,7 @@ defaults:
     n_starts: 4                  # deterministic seeded multi-start L-BFGS-B
     seed: 42
     reset_daily: true            # filter re-initialised at stationary mean each day
+    c_delta_mode: anchored         # anchored: c_delta=log(V_target/m1) fixed; free: estimate it
     progress: true               # print optimiser progress (per start / every N iterations)
     progress_every: 10
     forecasts:                   # block-anchor h=1/5/15 on normalised imbalance y=D_hat/volume
@@ -63,6 +64,8 @@ defaults:
     save_intermediate: true
     save_plots: true
     save_horizon_plots: true     # per-series h=1/5/15 forecast-vs-actual figures
+    save_return_plots: true      # plots/returns/<series>_kde|_ppqq.png + return_distribution_stats.csv
+    save_csv_results: false      # true in batch (--out results): filtered/rolling CSV twins per series
     display_timezone: Asia/Kolkata
 
 # Stock list copied from C:\GIT\VPIN\NSE_engine\tickers.txt (same as VPIN_Latent).

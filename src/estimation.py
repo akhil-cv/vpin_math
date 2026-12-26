@@ -32,7 +32,10 @@ _POSITIVE = ("kappa_x", "sigma_x", "kappa_a", "sigma_a")
 
 
 def free_keys(config: OuPoissonConfig) -> list[str]:
-    return list(MODEL_FREE[config.model]) + ["c_delta", "r_delta"]
+    keys = list(MODEL_FREE[config.model])
+    if config.c_delta_mode != "anchored":  # anchored: c_delta fixed = log(V_target/m1)
+        keys.append("c_delta")
+    return keys + ["r_delta"]
 
 
 def pack(params: dict, keys: list[str]) -> np.ndarray:
@@ -80,6 +83,14 @@ def initial_params(frame: pd.DataFrame, config: OuPoissonConfig) -> dict:
     params["sigma_a"] = 0.5 * np.sqrt(2.0 * params["kappa_a"])
     params.update({k: float(v) for k, v in config.initial.items() if k in params})
     params.update(_FIXED_BY_MODEL[config.model])
+    if config.c_delta_mode == "anchored":
+        if config.c_delta_fixed is None or not np.isfinite(config.c_delta_fixed):
+            raise ValueError("anchored mode requires config.c_delta_fixed = log(volume_target/m1)")
+        params["c_delta"] = float(config.c_delta_fixed)
+        # start A at the level consistent with the anchor and mean duration
+        params["a_bar"] = float(config.c_delta_fixed - log_dt.mean()) if len(log_dt) else float(config.c_delta_fixed)
+        if "a_bar" in config.initial:
+            params["a_bar"] = float(config.initial["a_bar"])
     return params
 
 
@@ -104,6 +115,11 @@ def fit_ou_poisson_qml(frame: pd.DataFrame, config: OuPoissonConfig):
         raise ValueError("config.m1/m2 must be set from trade-size marks before fitting")
     if config.model not in MODEL_FREE:
         raise ValueError(f"Unknown model {config.model!r}; use one of {sorted(MODEL_FREE)}")
+    if config.c_delta_mode not in {"anchored", "free"}:
+        raise ValueError("c_delta_mode must be 'anchored' or 'free'")
+    if config.c_delta_mode == "anchored" and (config.c_delta_fixed is None
+                                              or not np.isfinite(config.c_delta_fixed)):
+        raise ValueError("anchored mode requires config.c_delta_fixed = log(volume_target/m1)")
     keys = free_keys(config)
     base = initial_params(frame, config)
 
@@ -169,6 +185,8 @@ def fit_ou_poisson_qml(frame: pd.DataFrame, config: OuPoissonConfig):
         "breach_quantile": float(config.breach_quantile),
         "breach_window": int(config.breach_window),
         "breach_min_periods": int(config.breach_min_periods),
+        "c_delta_mode": config.c_delta_mode,
+        "c_delta_fixed": float(config.c_delta_fixed) if config.c_delta_fixed is not None else None,
     })
     params.update(half_lives(params))
     starts_df = pd.DataFrame(starts)

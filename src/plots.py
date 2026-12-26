@@ -83,26 +83,43 @@ def _finish(fig, axes, x, tick_pos, tick_labels, title, output_path, show, timez
 def plot_state_price(df: pd.DataFrame, symbol: str | None = None, title: str | None = None,
                      output_path=None, timezone: str | None = None, show: bool = False,
                      figsize=(16, 11)):
-    """Price candles | D_hat vs fitted/predicted signed volume | std innovation."""
+    """Price candles | actual D_hat | scaled model D (V*tanh(X/2)) | std innovation.
+
+    Actual and scaled-model signed volume get separate panels (shared
+    y-limits) so the model lines are visible despite the scale gap in raw
+    mu_D units. Scaled columns are computed on the fly if absent.
+    """
     df = _prepare(df, symbol)
+    if "D_pred_scaled" not in df.columns and "X_pred" in df.columns:
+        try:
+            from .forecasts import add_scaled_signed_volume
+        except ImportError:
+            from forecasts import add_scaled_signed_volume
+        df = add_scaled_signed_volume(df)
     x, boundaries, tick_pos, tick_labels = _gapless_axis(df, timezone)
-    fig, axes = plt.subplots(3, 1, figsize=figsize, sharex=True, constrained_layout=True,
-                             gridspec_kw={"height_ratios": [1.6, 2.0, 1.0]})
+    fig, axes = plt.subplots(4, 1, figsize=figsize, sharex=True, constrained_layout=True,
+                             gridspec_kw={"height_ratios": [1.6, 1.8, 1.8, 1.0]})
     _draw_candles(axes[0], df, x)
     axes[0].set_ylabel("Price"); axes[0].set_title("Price (OHLC)")
-    if "mu_D_pred" in df.columns:
-        axes[1].plot(x, df["mu_D_pred"], color="tab:blue", lw=1.1, label="Predicted mean D (one-step)")
-    if "mu_D_filt" in df.columns:
-        axes[1].plot(x, df["mu_D_filt"], color="tab:orange", lw=1.1, label="Fitted mean D (filtered state)")
-    axes[1].plot(x, df["D_hat"], color="0.35", lw=0.8, alpha=0.55, label="BVC signed volume D_hat")
+    # Panel 2: actual signed volume alone
+    axes[1].plot(x, df["D_hat"], color="0.35", lw=0.8, alpha=0.7, label="BVC signed volume D_hat")
     axes[1].axhline(0, color="black", lw=0.8)
-    axes[1].set_ylabel("Signed volume"); axes[1].set_title("Observed vs model signed volume")
+    axes[1].set_ylabel("Signed volume"); axes[1].set_title("Actual BVC signed volume D_hat")
     axes[1].legend(loc="best", fontsize=8)
+    # Panel 3: model signed volume scaled to actual bucket volume, own panel
+    if "D_pred_scaled" in df.columns:
+        axes[2].plot(x, df["D_pred_scaled"], color="tab:blue", lw=1.1, label="Predicted D scaled = V*tanh(X_pred/2)")
+    if "D_filt_scaled" in df.columns:
+        axes[2].plot(x, df["D_filt_scaled"], color="tab:orange", lw=1.1, label="Fitted D scaled = V*tanh(X_filt/2)")
+    axes[2].axhline(0, color="black", lw=0.8)
+    axes[2].set_ylabel("Signed volume (scaled)"); axes[2].set_title("Model signed volume scaled to bucket volume V")
+    axes[2].legend(loc="best", fontsize=8)
+    axes[1].set_ylim(axes[2].get_ylim())  # shared scale: honestly comparable panels
     if "innov_D_z" in df.columns:
-        axes[2].plot(x, df["innov_D_z"], color="tab:purple", lw=0.8, label="Standardised innovation (D)")
+        axes[3].plot(x, df["innov_D_z"], color="tab:purple", lw=0.8, label="Standardised innovation (D)")
         for s in (2.0, -2.0):
-            axes[2].axhline(s, color="tab:red", ls="--", lw=0.9)
-        axes[2].set_ylabel("Innovation z"); axes[2].legend(loc="best", fontsize=8)
+            axes[3].axhline(s, color="tab:red", ls="--", lw=0.9)
+        axes[3].set_ylabel("Innovation z"); axes[3].legend(loc="best", fontsize=8)
     _draw_day_lines(axes, boundaries)
     return _finish(fig, axes, x, tick_pos, tick_labels,
                    title or f"{df['symbol'].iloc[0]}: price, signed volume, innovation",
@@ -148,20 +165,65 @@ def plot_duration_fit(df: pd.DataFrame, symbol: str | None = None, title: str | 
                    title or "Duration fit", output_path, show, timezone)
 
 
+def plot_buy_sell(df: pd.DataFrame, symbol: str | None = None, title: str | None = None,
+                  output_path=None, timezone: str | None = None, show: bool = False, figsize=(16, 8)):
+    """Buy volume (actual vs pred/filt) and sell volume (actual vs pred/filt), own panels."""
+    df = _prepare(df, symbol)
+    if "buy_pred" not in df.columns:
+        try:
+            from .forecasts import add_expected_buy_sell
+        except ImportError:
+            from forecasts import add_expected_buy_sell
+        df = add_expected_buy_sell(df)  # needs m1 column/frame or volume_target path in caller
+    x, boundaries, tick_pos, tick_labels = _gapless_axis(df, timezone)
+    fig, axes = plt.subplots(2, 1, figsize=figsize, sharex=True, constrained_layout=True)
+    for ax, actual, pred, filt, lab in (
+            (axes[0], "buy_volume", "buy_pred", "buy_filt", "Buy volume"),
+            (axes[1], "sell_volume", "sell_pred", "sell_filt", "Sell volume")):
+        ax.plot(x, df[actual], color="0.35", lw=0.8, alpha=0.6, label=f"Actual BVC {actual}")
+        if pred in df.columns:
+            ax.plot(x, df[pred], color="tab:blue", lw=1.0, label=f"Predicted {pred}")
+        if filt in df.columns:
+            ax.plot(x, df[filt], color="tab:orange", lw=1.0, label=f"Fitted {filt}")
+        ax.set_ylabel(lab); ax.set_title(f"{lab}: BVC actual vs model expected")
+        ax.legend(loc="best", fontsize=8)
+    lo = min(float(df["buy_volume"].min()), float(df["sell_volume"].min()))
+    hi = max(float(df["buy_volume"].max()), float(df["sell_volume"].max()))
+    for ax in axes:
+        ax.set_ylim(lo, hi)
+    _draw_day_lines(axes, boundaries)
+    return _finish(fig, axes, x, tick_pos, tick_labels,
+                   title or f"{df['symbol'].iloc[0]}: buy vs sell volume (actual vs model)",
+                   output_path, show, timezone)
+
+
 def plot_rolling_soi_vpin(df: pd.DataFrame, soi_col: str = "soi_50", vpin_col: str = "vpin_style_50",
                           symbol: str | None = None, title: str | None = None,
-                          output_path=None, timezone: str | None = None, show: bool = False, figsize=(16, 6)):
-    """Rolling signed SOI vs VPIN-style absolute imbalance (different statistics)."""
+                          output_path=None, timezone: str | None = None, show: bool = False, figsize=(16, 6),
+                          model_soi_col: str | None = None, model_vpin_col: str | None = None):
+    """Rolling signed SOI vs VPIN-style absolute imbalance (different statistics).
+
+    Optional dashed overlays: model-implied SOI/VPIN-style columns
+    (diagnostics.add_model_rolling_outputs). Auto-detected from the window
+    suffix of soi_col/vpin_col when not passed explicitly.
+    """
     df = _prepare(df, symbol)
+    _win = soi_col.rsplit("_", 1)[-1]
+    model_soi_col = model_soi_col or (f"soi_model_{_win}" if f"soi_model_{_win}" in df.columns else None)
+    model_vpin_col = model_vpin_col or (f"vpin_model_{_win}" if f"vpin_model_{_win}" in df.columns else None)
     x, boundaries, tick_pos, tick_labels = _gapless_axis(df, timezone)
     fig, axes = plt.subplots(2, 1, figsize=figsize, sharex=True, constrained_layout=True)
     if soi_col in df.columns:
         axes[0].plot(x, df[soi_col], lw=0.9, color="tab:blue", label=soi_col)
+    if model_soi_col and model_soi_col in df.columns:
+        axes[0].plot(x, df[model_soi_col], lw=1.1, color="tab:orange", ls="--", label=f"model {model_soi_col}")
     axes[0].axhline(0, color="black", lw=0.8)
     axes[0].set_ylabel("SOI"); axes[0].set_title("Rolling signed volume SOI (signs cancel)")
     axes[0].legend(fontsize=8)
     if vpin_col in df.columns:
         axes[1].plot(x, df[vpin_col], lw=0.9, color="tab:red", label=vpin_col)
+    if model_vpin_col and model_vpin_col in df.columns:
+        axes[1].plot(x, df[model_vpin_col], lw=1.1, color="tab:purple", ls="--", label=f"model {model_vpin_col}")
     axes[1].set_ylabel("VPIN-style"); axes[1].set_title("Rolling VPIN-style imbalance (sum|D|/sumV)")
     axes[1].set_ylim(0, 1); axes[1].legend(fontsize=8)
     _draw_day_lines(axes, boundaries)
@@ -203,7 +265,7 @@ def plot_residuals(df: pd.DataFrame, col: str = "std_residual_D", title: str | N
     axes[0].plot(xs, _stats.norm.pdf(xs, vals.mean(), vals.std(ddof=1)) * len(vals) * (vals.max() - vals.min()) / 40,
                  color="tab:red", lw=1.2, label="Matched Normal")
     axes[0].set_title(f"Histogram: {col}"); axes[0].legend(fontsize=8)
-    (osm, osr), _ = _stats.probplot(vals, dist="norm", fit=False)
+    # (osm, osr), _ = _stats.probplot(vals, dist="norm", fit=False)
     theo = _stats.norm.ppf((np.arange(1, len(vals) + 1) - 0.5) / len(vals), vals.mean(), vals.std(ddof=1))
     axes[1].scatter(theo, np.sort(vals), s=6, alpha=0.6)
     axes[1].plot(theo, theo, color="tab:red", lw=1.0)

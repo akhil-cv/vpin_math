@@ -50,6 +50,10 @@ class OuPoissonConfig:
     n_starts: int = 4
     seed: int = 42
     reset_daily: bool = True  # filter re-initialised each symbol-day (locked design choice)
+    # Activity anchor: "anchored" fixes c_delta = log(V_target/m1);
+    # "free" estimates c_delta jointly with a_bar (legacy behaviour)
+    c_delta_mode: str = "free"
+    c_delta_fixed: float | None = None
     # Block-anchor forecasts + causal deviation breaches (forecasts.py)
     forecast_steps: tuple[int, ...] = (1, 5, 15)
     forecast_y_col: str = "signed_imbalance"  # normalised imbalance D_hat/volume in [-1, 1]

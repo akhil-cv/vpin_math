@@ -56,5 +56,8 @@ def test_end_to_end_synthetic_file_pipeline(tmp_path):
     assert (tmp_path / "result" / "ou_poisson_parameters.json").exists()
     assert (tmp_path / "result" / "run_manifest.json").exists()
     frame = results["ou_poisson"]["volume_1min"]
-    assert {"X_filt", "A_filt", "D_hat", "soi_10", "vpin_style_10"} <= set(frame.columns)
+    assert {"X_filt", "A_filt", "D_hat", "soi_10", "vpin_style_10",
+            "volume_target", "fcD_h5", "D_pred_scaled", "D_filt_scaled",
+            "threshold_h5", "deviation_breach_h5"} <= set(frame.columns)
+    assert results["ou_poisson_parameters"]["volume_1min"]["c_delta_mode"] == "anchored"
     assert set(frame["split"].unique()) >= {"calibration", "validation"}

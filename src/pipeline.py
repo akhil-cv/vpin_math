@@ -21,26 +21,26 @@ import pandas as pd
 
 try:
     from .data import load_nse_trades_kdb, load_trades, validate_trades
-    from .clocks import build_clocks, derive_bucket_params
+    from .clocks import build_clocks, derive_bucket_params, interval_minutes
     from .bvc import run_bvc
-    from .observation import build_model_frame, estimate_mark_moments
+    from .observation import anchored_c_delta, build_model_frame, estimate_mark_moments
     from .imbalance import add_rolling_outputs
     from .ou_poisson import OuPoissonConfig
     from .estimation import fit_ou_poisson_qml
-    from .diagnostics import summarize_series
-    from .forecasts import add_block_forecasts, add_deviation_breaches
-    from .plots import plot_horizon_forecast, plot_rolling_soi_vpin, plot_state_price, plot_states
+    from .diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, model_diagnostics_summary, summarize_series
+    from .forecasts import add_block_forecasts, add_deviation_breaches, add_expected_buy_sell, add_scaled_signed_volume
+    from .plots import plot_buy_sell, plot_horizon_forecast, plot_return_kde, plot_return_ppqq, plot_rolling_soi_vpin, plot_state_price, plot_states, summarize_returns
 except ImportError:
     from data import load_nse_trades_kdb, load_trades, validate_trades
-    from clocks import build_clocks, derive_bucket_params
+    from clocks import build_clocks, derive_bucket_params, interval_minutes
     from bvc import run_bvc
-    from observation import build_model_frame, estimate_mark_moments
+    from observation import anchored_c_delta, build_model_frame, estimate_mark_moments
     from imbalance import add_rolling_outputs
     from ou_poisson import OuPoissonConfig
     from estimation import fit_ou_poisson_qml
-    from diagnostics import summarize_series
-    from forecasts import add_block_forecasts, add_deviation_breaches
-    from plots import plot_horizon_forecast, plot_rolling_soi_vpin, plot_state_price, plot_states
+    from diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, model_diagnostics_summary, summarize_series
+    from forecasts import add_block_forecasts, add_deviation_breaches, add_expected_buy_sell, add_scaled_signed_volume
+    from plots import plot_buy_sell, plot_horizon_forecast, plot_return_kde, plot_return_ppqq, plot_rolling_soi_vpin, plot_state_price, plot_states, summarize_returns
 
 
 def _json_default(value: Any):
@@ -128,14 +128,34 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
 
     # 2. Clocks (all built; the model fits config["model"]["series"] only).
     cs = dict(config.get("clocks", {}))
+    derived_params = None
     if cs.pop("derive_bucket_params", False):
-        cs["derived_params"] = derive_bucket_params(
+        derived_params = derive_bucket_params(
             trades, intervals=cs.get("intervals", ("1min", "5min", "15min")),
             session_minutes_per_day=cs.get("session_minutes_per_day", 375))
+        cs["derived_params"] = derived_params
     clocks = build_clocks(trades, **cs)
 
     # 3. BVC.
     bvc_results = run_bvc(clocks, **dict(config.get("bvc", {})))
+
+    # 3b. Return-distribution diagnostics per built series (PNGs + stats CSV).
+    _save_return_plots = config.get("output", {}).get(
+        "save_return_plots", config.get("output", {}).get("save_plots", True))
+    return_stats_rows = []
+    if _save_return_plots:
+        _ret_dir = output_root / "plots" / "returns"
+        for _name, _frame in bvc_results.items():
+            try:
+                return_stats_rows.append({"series": _name, **summarize_returns(_frame)})
+                _fig, _ax = plot_return_kde(_frame, title=f"{_name}: KDE vs Normal",
+                                            output_path=_ret_dir / f"{_name}_kde.png", show=False)
+                plt.close(_fig)
+                _fig, _axes = plot_return_ppqq(_frame, title=f"{_name}: PP/QQ vs Normal",
+                                               output_path=_ret_dir / f"{_name}_ppqq.png", show=False)
+                plt.close(_fig)
+            except Exception as exc:  # noqa: BLE001 - diagnostics never fatal
+                print(f"[{symbol_label}] return plots skipped for {_name}: {exc}", flush=True)
 
     # 4. Mark moments (fixed externally for the structural fit).
     ms = dict(config.get("marks", {}))
@@ -160,11 +180,25 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
     time_unit = model_settings.get("time_unit", "minutes")
     rolling_cfg = dict(config.get("rolling", {}))
     windows = rolling_cfg.pop("windows", [50])
-    model_frames, rolling_results = {}, {}
+    def _volume_target(series_name: str, bvc_frame) -> float:
+        """Effective fixed-volume target for one series (anchor constant only)."""
+        interval = series_name.split("_", 1)[1] if "_" in series_name else ""
+        if derived_params:
+            entry = derived_params.get((symbol_label, interval))
+            if entry:
+                return float(entry["volume_per_bucket"])
+        if series_name.startswith("volume_"):
+            base = float(cs.get("volume_per_bucket", 10000))
+            return base * interval_minutes(interval) if interval else base
+        return float(pd.to_numeric(bvc_frame["volume"], errors="coerce").median())
+
+    model_frames, rolling_results, volume_targets = {}, {}, {}
     for name in series_list:
         if name not in bvc_results:
             raise ValueError(f"model.series entry {name!r} not produced by clocks; have {sorted(bvc_results)}")
-        frame = build_model_frame(bvc_results[name], time_unit=time_unit)
+        volume_targets[name] = _volume_target(name, bvc_results[name])
+        frame = build_model_frame(bvc_results[name], time_unit=time_unit,
+                                  target_volume=volume_targets[name])
         model_frames[name] = frame
         rolling_results[name] = add_rolling_outputs(frame, windows=windows, **rolling_cfg)
 
@@ -185,19 +219,28 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
         idx = later.index(day)
         return "validation" if idx < val_days else ("test" if idx < val_days + test_days else "rest")
 
-    ou_config = _ou_config_from_dict(model_settings, m1, m2)
+    if "c_delta_mode" not in model_settings:
+        model_settings["c_delta_mode"] = "anchored"  # default: anchor activity to V_target/m1
+    ou_config_base = _ou_config_from_dict(model_settings, m1, m2)
     ou_results, ou_parameters, starts_all = {}, {}, {}
     for name in series_list:
         frame = model_frames[name]
+        ou_config = deepcopy(ou_config_base)
+        if ou_config.c_delta_mode == "anchored":
+            ou_config.c_delta_fixed = anchored_c_delta(volume_targets[name], m1)
         print(f"[{symbol_label}] fitting {name} ({len(frame)} rows, model={ou_config.model}, "
-              f"filter={ou_config.filter_method}) ...", flush=True)
+              f"filter={ou_config.filter_method}, c_delta_mode={ou_config.c_delta_mode}) ...", flush=True)
         result, params, starts = fit_ou_poisson_qml(frame, ou_config)
+        params["volume_target"] = float(volume_targets[name])
         result = add_block_forecasts(result, params, horizons=tuple(ou_config.forecast_steps),
-                                     y_col=ou_config.forecast_y_col, dt_mode=ou_config.forecast_dt_mode)
+                                     y_col=ou_config.forecast_y_col, dt_mode=ou_config.forecast_dt_mode,
+                                     m1=m1)
         result = add_deviation_breaches(result, horizons=tuple(ou_config.forecast_steps),
                                         quantile=float(ou_config.breach_quantile),
                                         window=int(ou_config.breach_window),
                                         min_periods=int(ou_config.breach_min_periods))
+        result = add_scaled_signed_volume(result)
+        result = add_expected_buy_sell(result, m1=m1)
         print(f"[{symbol_label}] {name} done: quasi-nll={params['calibration_nll']:.1f} "
               f"success={params['optimizer_success']}", flush=True)
         result["split"] = pd.to_datetime(result["day"]).dt.date.map(_split)
@@ -222,16 +265,61 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
             saved["model_frame"][name] = str(_save_frame(model_frames[name], sdir / "model_frame.parquet"))
             saved["rolling"][name] = str(_save_frame(rolling_results[name], sdir / "rolling.parquet"))
         saved["ou_poisson_state"][name] = str(_save_frame(ou_results[name], sdir / "ou_poisson_state.parquet"))
+        if bool(config["output"].get("save_csv_results", False)):
+            ou_results[name].to_csv(sdir / "filtered_results.csv", index=False)
+            rolling_results[name].to_csv(sdir / "rolling_results.csv", index=False)
+            saved.setdefault("filtered_results_csv", {})[name] = str(sdir / "filtered_results.csv")
         starts_path = sdir / "optimizer_starts.csv"
         starts_all[name].to_csv(starts_path, index=False)
         saved.setdefault("optimizer_starts", {})[name] = str(starts_path)
-        diag_rows.append({"series": name, **summarize_series(
+        _diag = {"series": name, **summarize_series(
             ou_results[name], acf_lags=acf_lags,
-            rolling_cols=[f"soi_{w}" for w in windows] + [f"vpin_style_{w}" for w in windows])})
+            rolling_cols=[f"soi_{w}" for w in windows] + [f"vpin_style_{w}" for w in windows])}
+        try:
+            _act = activity_validation(ou_results[name], m1=m1, split_col=None)
+            for _k in ("arrivals_ratio_median", "volume_ratio_median",
+                       "arrivals_ratio_logmean", "volume_ratio_logmean"):
+                if _k in _act.columns and len(_act):
+                    _diag[f"activity_{_k}"] = float(_act.iloc[0][_k])
+        except Exception:  # noqa: BLE001 - validation ratios are diagnostics, not fatal
+            pass
+        try:
+            _rollup = model_diagnostics_summary(
+                ou_results[name], params=ou_parameters[name], m1=m1,
+                horizons=tuple(ou_parameters[name].get("forecast_steps", (1, 5, 15))),
+                windows=tuple(windows), split_col=None)
+            if len(_rollup):
+                for _k, _v in _rollup.iloc[0].items():
+                    if _k != "split":
+                        _diag[_k] = _v
+        except Exception:  # noqa: BLE001 - level diagnostics are never fatal to a run
+            pass
+        diag_rows.append(_diag)
 
     params_path = output_root / "ou_poisson_parameters.json"
     params_path.write_text(json.dumps(ou_parameters, indent=2, default=_json_default), encoding="utf-8")
     saved["ou_poisson_parameters"] = str(params_path)
+    # Flat CSV twins: parameters (1 row/series) + forecast scores + return stats
+    _params_df = pd.DataFrame(ou_parameters).T
+    _params_df.insert(0, "series", _params_df.index)
+    _params_df.insert(0, "symbol", symbol_label)
+    _params_df.to_csv(output_root / "parameters.csv", index=False)
+    saved["parameters_csv"] = str(output_root / "parameters.csv")
+    _score_parts = []
+    for _name in series_list:
+        try:
+            _sc = forecast_scores(ou_results[_name],
+                                  horizons=tuple(ou_parameters[_name].get("forecast_steps", (1, 5, 15))))
+            _sc.insert(0, "series", _name)
+            _score_parts.append(_sc)
+        except Exception:  # noqa: BLE001
+            pass
+    if _score_parts:
+        pd.concat(_score_parts, ignore_index=True).to_csv(output_root / "forecast_scores.csv", index=False)
+        saved["forecast_scores_csv"] = str(output_root / "forecast_scores.csv")
+    if return_stats_rows:
+        pd.DataFrame(return_stats_rows).to_csv(output_root / "return_distribution_stats.csv", index=False)
+        saved["return_distribution_stats"] = str(output_root / "return_distribution_stats.csv")
     (output_root / "mark_moments.json").write_text(
         json.dumps(marks_summary, indent=2, default=_json_default), encoding="utf-8")
     saved["mark_moments"] = str(output_root / "mark_moments.json")
@@ -250,8 +338,11 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
             plt.close(fig)
             fig, _ = plot_states(res, output_path=pdir / f"{name}_states.png", timezone=tz)
             plt.close(fig)
+            fig, _ = plot_buy_sell(res, output_path=pdir / f"{name}_buy_sell.png", timezone=tz)
+            plt.close(fig)
             w0 = int(windows[0]) if windows else 50
-            fig, _ = plot_rolling_soi_vpin(res, soi_col=f"soi_{w0}", vpin_col=f"vpin_style_{w0}",
+            res_roll = add_model_rolling_outputs(res, windows=(w0,), m1=m1)
+            fig, _ = plot_rolling_soi_vpin(res_roll, soi_col=f"soi_{w0}", vpin_col=f"vpin_style_{w0}",
                                            output_path=pdir / f"{name}_rolling.png", timezone=tz)
             plt.close(fig)
             if config["output"].get("save_horizon_plots", True):
@@ -368,6 +459,25 @@ def run_for_symbols(configs: list[dict[str, Any]], fail_fast: bool = False):
         mdir.mkdir(parents=True, exist_ok=True)
         (mdir / "manifest.json").write_text(json.dumps(manifest, indent=2, default=_json_default),
                                             encoding="utf-8")
+        # Flat batch summary: 1 row per symbol x series (results/results-batch tree)
+        _summary_keys = ("model", "filter_method", "c_delta_mode", "x_bar", "kappa_x", "sigma_x",
+                         "half_life_x", "a_bar", "kappa_a", "sigma_a", "half_life_a", "rho",
+                         "c_delta", "volume_target", "m1", "m2", "calibration_nll",
+                         "calibration_observations", "optimizer_success")
+        _rows = []
+        for _entry in manifest:
+            if _entry.get("status") != "ok":
+                _rows.append({"symbol": _entry.get("symbol"), "series": "", "status": "error",
+                              "error": _entry.get("error", "")})
+                continue
+            for _series, _p in results[_entry["symbol"]]["ou_poisson_parameters"].items():
+                _row = {"symbol": _entry["symbol"], "series": _series, "status": "ok"}
+                for _k in _summary_keys:
+                    if _k in _p:
+                        _row[_k] = _p[_k]
+                _rows.append(_row)
+        if _rows:
+            pd.DataFrame(_rows).to_csv(mdir / "batch_summary.csv", index=False)
     return results, manifest
 
 
@@ -389,9 +499,11 @@ EXAMPLE_CONFIG = {
               "forecasts": {"horizons": [1, 5, 15], "y_col": "signed_imbalance",
                             "dt_mode": "actual", "breach_quantile": 0.90,
                             "breach_window": 250, "breach_min_periods": 50},
+              "c_delta_mode": "anchored",
               "progress": True, "progress_every": 10},
     "rolling": {"windows": [50], "min_periods": 50, "reset_daily": False},
     "diagnostics": {"acf_lags": 10},
     "output": {"root": "result", "save_intermediate": True, "save_plots": True,
+               "save_return_plots": True, "save_csv_results": False,
                "display_timezone": "Asia/Kolkata"},
 }

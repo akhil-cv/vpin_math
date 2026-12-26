@@ -52,6 +52,13 @@ description: Methodology contract for the vpin_math OU-Poisson compound-Poisson 
 - Raw signed volume for the model is `D_hat = buy_volume - sell_volume`;
   `bvc.py`'s `signed_imbalance` is normalised by volume — do not feed it
   to the structural model.
+- Default `c_delta_mode="anchored"`: $c_\Delta=\log(V^{target}/m_1)$ is fixed
+  from the bucket target (never a $V_j$ likelihood term — that would
+  double-count the fixed-volume construction). `free` mode is the legacy
+  variant. Validate activity physically via `activity_validation`
+  ($n_{trades}/(\Delta e^{\hat A})$ and $V_j/(\Delta m_1 e^{\hat A})\approx1$).
+  Block forecasts exist in both units: normalized `fc_h{h}` and D-unit
+  `fcD_h{h}` (both states propagated; realized-$\Delta$ pseudo-forecasts).
 
 ## Model (canonical formulas)
 

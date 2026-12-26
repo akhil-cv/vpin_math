@@ -27,9 +27,60 @@ def _y(frame: pd.DataFrame, y_col: str) -> pd.Series:
     return pd.to_numeric(frame["D_hat"], errors="coerce") / vol
 
 
+def add_scaled_signed_volume(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add display-scale signed volumes: V_j * tanh(X/2) for pred/filt states.
+
+    Pure display normalisation (realised V_j used ex-post); the likelihood
+    quantities mu_D_pred/mu_D_filt are left untouched.
+    """
+    out = frame.copy()
+    vol = pd.to_numeric(out["volume"], errors="coerce")
+    out["D_pred_scaled"] = vol * np.tanh(pd.to_numeric(out["X_pred"], errors="coerce") / 2.0)
+    out["D_filt_scaled"] = vol * np.tanh(pd.to_numeric(out["X_filt"], errors="coerce") / 2.0)
+    return out
+
+
+def add_expected_buy_sell(frame: pd.DataFrame, m1: float | None = None) -> pd.DataFrame:
+    """Add expected buy/sell volumes from predicted/filtered latent states.
+
+    buy_pred  = dt*m1*e^{A_pred} * logistic(X_pred)   (realised-dt pseudo-forecast)
+    sell_pred = dt*m1*e^{A_pred} * (1 - logistic(X_pred))
+    and filt analogues with X_filt/A_filt. If volume_target is present and
+    finite, also ex-ante versions scaled to the bucket target:
+    buy_pred_exante = V_target * logistic(X_pred) (likewise sell/filt).
+    Identities: buy - sell == mu_D_* ; buy + sell == expected total volume.
+    """
+    from scipy.special import expit
+
+    out = frame.copy()
+    m1_use = float(m1) if m1 is not None else out["m1"].iloc[0] if "m1" in out.columns else None
+    if m1_use is None or not np.isfinite(m1_use):
+        raise ValueError("add_expected_buy_sell needs m1 (argument or frame column)")
+    dt = pd.to_numeric(out["dt"], errors="coerce")
+    for suffix, xcol, acol in (("pred", "X_pred", "A_pred"), ("filt", "X_filt", "A_filt")):
+        if xcol not in out.columns or acol not in out.columns:
+            continue
+        exp_vol = dt * float(m1_use) * np.exp(np.clip(pd.to_numeric(out[acol], errors="coerce"), -50, 50))
+        p_buy = expit(pd.to_numeric(out[xcol], errors="coerce"))
+        out[f"buy_{suffix}"] = exp_vol * p_buy
+        out[f"sell_{suffix}"] = exp_vol * (1.0 - p_buy)
+        if "volume_target" in out.columns:
+            vt = pd.to_numeric(out["volume_target"], errors="coerce")
+            out[f"buy_{suffix}_exante"] = vt * p_buy
+            out[f"sell_{suffix}_exante"] = vt * (1.0 - p_buy)
+    return out
+
+
 def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORIZONS,
-                        y_col: str = "signed_imbalance", dt_mode: str = "actual") -> pd.DataFrame:
-    """Add target-aligned fc_h{h} and deviation_h{h} = y - fc_h{h} columns."""
+                        y_col: str = "signed_imbalance", dt_mode: str = "actual",
+                        m1: float | None = None) -> pd.DataFrame:
+    """Add target-aligned fc_h{h} and deviation_h{h} = y - fc_h{h} columns.
+
+    Also adds D-unit forecasts fcD_h{h} = dt_target * m1 * e^{A_path} *
+    tanh(X_path/2) (both states propagated, no updates) and
+    deviationD_h{h} = D_hat - fcD_h{h}, when m1 is available
+    (argument, else params["m1"]).
+    """
     if dt_mode not in {"actual", "median"}:
         raise ValueError("dt_mode must be 'actual' or 'median'")
     out = frame.copy()
@@ -40,7 +91,13 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
     dt = pd.to_numeric(out["dt"], errors="coerce").to_numpy(float)
     x_filt = pd.to_numeric(out["X_filt"], errors="coerce").to_numpy(float)
     x_pred = pd.to_numeric(out["X_pred"], errors="coerce").to_numpy(float)
+    a_filt = pd.to_numeric(out["A_filt"], errors="coerce").to_numpy(float) \
+        if "A_filt" in out.columns else np.full(len(out), np.nan)
+    d_hat = pd.to_numeric(out["D_hat"], errors="coerce").to_numpy(float) \
+        if "D_hat" in out.columns else y * pd.to_numeric(out["volume"], errors="coerce").to_numpy(float)
     x_bar, kappa_x = float(params["x_bar"]), float(params["kappa_x"])
+    a_bar, kappa_a = float(params.get("a_bar", 0.0)), float(params.get("kappa_a", 0.0))
+    m1_use = float(m1) if m1 is not None else params.get("m1")
 
     group_idx = [np.asarray(sorted(idx)) for idx in
                  out.groupby(["symbol", "day"], sort=False, observed=True).groups.values()]
@@ -48,8 +105,11 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
     for h in horizons:
         h = int(h)
         fc = np.full(len(out), np.nan)
+        fc_d = np.full(len(out), np.nan)
         if h == 1:
             fc = np.tanh(x_pred / 2.0)  # exactly the 1-step predicted normalised mean
+            if m1_use is not None and "mu_D_pred" in out.columns:
+                fc_d = pd.to_numeric(out["mu_D_pred"], errors="coerce").to_numpy(float)
         else:
             for idx in group_idx:
                 med_dt = float(np.nanmedian(dt[idx])) if len(idx) else 1.0
@@ -62,11 +122,18 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
                         if a_pos + j >= len(idx):
                             break
                         t = idx[a_pos + j]
-                        elapsed += dt[t] if dt_mode == "actual" and np.isfinite(dt[t]) else med_dt
+                        step_dt = dt[t] if dt_mode == "actual" and np.isfinite(dt[t]) else med_dt
+                        elapsed += step_dt
                         x_path = x_bar + np.exp(-kappa_x * elapsed) * (x_filt[a] - x_bar)
                         fc[t] = np.tanh(x_path / 2.0)
+                        if m1_use is not None and np.isfinite(a_filt[a]):
+                            a_path = a_bar + np.exp(-kappa_a * elapsed) * (a_filt[a] - a_bar)
+                            fc_d[t] = step_dt * float(m1_use) * np.exp(np.clip(a_path, -50, 50)) * np.tanh(x_path / 2.0)
         out[f"fc_h{h}"] = fc
         out[f"deviation_h{h}"] = y - fc
+        if m1_use is not None:
+            out[f"fcD_h{h}"] = fc_d
+            out[f"deviationD_h{h}"] = d_hat - fc_d
     return out
 
 

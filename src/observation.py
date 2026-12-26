@@ -65,8 +65,29 @@ def estimate_mark_moments(trades: pd.DataFrame, trim_quantiles: tuple[float, flo
     return summary, daily
 
 
-def build_model_frame(bvc: pd.DataFrame, time_unit: str = "minutes") -> pd.DataFrame:
-    """Add D_hat (raw), dt, log_dt and validity flags to one BVC frame."""
+def anchored_c_delta(volume_target: float, m1: float) -> float:
+    """Fixed duration intercept for the anchored spec: log(V_target / m1).
+
+    With log(dt) = c_delta - A and E[V] = dt*m1*e^A, fixing
+    c_delta = log(V_target/m1) anchors E[V] = V_target, so the activity
+    level A keeps its physical arrivals-rate meaning without adding V
+    as a likelihood observation.
+    """
+    if volume_target is None or not np.isfinite(volume_target) or volume_target <= 0:
+        raise ValueError("volume_target must be a positive finite number")
+    if m1 is None or not np.isfinite(m1) or m1 <= 0:
+        raise ValueError("m1 must be a positive finite number")
+    return float(np.log(float(volume_target) / float(m1)))
+
+
+def build_model_frame(bvc: pd.DataFrame, time_unit: str = "minutes",
+                      target_volume: float | None = None) -> pd.DataFrame:
+    """Add D_hat (raw), dt, log_dt and validity flags to one BVC frame.
+
+    target_volume: effective fixed-volume bucket target for this series
+    (carried as a constant `volume_target` column; used only to anchor
+    c_delta in the anchored observation mode, never as an observation).
+    """
     required = {"symbol", "day", "bucket_start", "bucket_end", "volume",
                 "buy_volume", "sell_volume", "n_trades"}
     missing = required.difference(bvc.columns)
@@ -91,6 +112,8 @@ def build_model_frame(bvc: pd.DataFrame, time_unit: str = "minutes") -> pd.DataF
     df["dt"] = df["dt_seconds"] / 60.0 if time_unit == "minutes" else df["dt_seconds"]
     df["log_dt"] = np.where(df["dt"] > 0, np.log(df["dt"].where(df["dt"] > 0)), np.nan)
     df["obs_valid"] = df["D_hat"].notna() & np.isfinite(df["D_hat"]) & (df["dt"] > 0)
+    df["volume_target"] = float(target_volume) if target_volume is not None else np.nan
+    df["series"] = df["clock"].astype(str) if "clock" in df.columns else ""
     return df
 
 

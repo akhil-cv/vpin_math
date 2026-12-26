@@ -81,6 +81,7 @@ target/
 
 # Generated pipeline outputs (parquets/plots) -- never commit
 result/
+results/
 
 # IPython
 profile_default/

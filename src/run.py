@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=str, default=None, help="Output root directory")
     parser.add_argument("--no-plots", action="store_true", help="Skip all figures")
     parser.add_argument("--no-intermediate", action="store_true", help="Do not save intermediate parquets")
+    parser.add_argument("--no-csv-results", action="store_true",
+                        help="Do not write CSV twins (filtered/rolling) even under --out batch root")
     args = parser.parse_args(argv)
 
     def _apply(cfg, ticker=None):
@@ -35,7 +37,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.setdefault("data", {})["end"] = args.end
         out = cfg.setdefault("output", {})
         if args.out:
+            # Batch root (e.g. results): always append the ticker -> results/<TICKER>/...
             out["root"] = str(Path(args.out) / ticker) if ticker else args.out
+            if ticker and not args.no_csv_results:
+                out["save_csv_results"] = True
         if args.no_plots:
             out["save_plots"] = False
         if args.no_intermediate:
@@ -50,8 +55,7 @@ def main(argv: list[str] | None = None) -> int:
                        if str((c.get("data", {}).get("symbols") or [""])[0]).upper() in wanted]
             if not configs:
                 raise SystemExit(f"No configured symbols match --symbols {sorted(wanted)}")
-        configs = [_apply(c, str((c.get("data", {}).get("symbols") or [None])[0])
-                          if len(configs) > 1 else None) for c in configs]
+        configs = [_apply(c, str((c.get("data", {}).get("symbols") or [None])[0])) for c in configs]
         _results, manifest = run_for_symbols(configs)
         print("manifest:", manifest)
         return 0
