@@ -17,7 +17,38 @@ import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 
+try:
+    from .ou_poisson import ou_transition
+except ImportError:
+    from ou_poisson import ou_transition
+
 DEFAULT_HORIZONS = (1, 5, 15)
+
+
+def integrated_tanh_mean(mu_x: float, var_x: float, order: int = 40) -> float:
+    """Compute E[tanh(X/2)] for X ~ N(mu_x, var_x) by Gauss-Hermite quadrature."""
+    mu_x, var_x = float(mu_x), max(float(var_x), 0.0)
+    if var_x <= 1e-15:
+        return float(np.tanh(mu_x / 2.0))
+    nodes, weights = np.polynomial.hermite.hermgauss(int(order))
+    values = np.tanh((mu_x + np.sqrt(2.0 * var_x) * nodes) / 2.0)
+    return float(np.dot(weights, values) / np.sqrt(np.pi))
+
+
+def joint_ou_samples(mean, covariance, params: dict, dt: float, n_samples: int,
+                     rng: np.random.Generator) -> np.ndarray:
+    """Draw one exact joint OU transition, retaining X/A covariance and diffusion."""
+    mean = np.asarray(mean, dtype=float)
+    covariance = np.asarray(covariance, dtype=float)
+    phi, transition_mean, q = ou_transition(float(dt), params)
+    pred_mean = transition_mean + phi @ mean
+    pred_cov = phi @ covariance @ phi.T + q
+    pred_cov = 0.5 * (pred_cov + pred_cov.T)
+    vals, vecs = np.linalg.eigh(pred_cov)
+    if vals.min() < -1e-9:
+        raise ValueError("OU predictive covariance is not positive semidefinite")
+    root = vecs @ np.diag(np.sqrt(np.clip(vals, 0.0, None)))
+    return pred_mean + rng.standard_normal((int(n_samples), 2)) @ root.T
 
 
 def _y(frame: pd.DataFrame, y_col: str) -> pd.Series:
@@ -72,8 +103,11 @@ def add_expected_buy_sell(frame: pd.DataFrame, m1: float | None = None) -> pd.Da
 
 
 def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORIZONS,
-                        y_col: str = "signed_imbalance", dt_mode: str = "actual",
-                        m1: float | None = None) -> pd.DataFrame:
+                        y_col: str = "signed_imbalance", dt_mode: str = "target",
+                        m1: float | None = None, m2: float | None = None,
+                        n_samples: int = 4000, seed: int | None = None,
+                        extreme_threshold: float = 0.8,
+                        target_dt: float | None = None) -> pd.DataFrame:
     """Add target-aligned fc_h{h} and deviation_h{h} = y - fc_h{h} columns.
 
     Also adds D-unit forecasts fcD_h{h} = dt_target * m1 * e^{A_path} *
@@ -81,8 +115,12 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
     deviationD_h{h} = D_hat - fcD_h{h}, when m1 is available
     (argument, else params["m1"]).
     """
-    if dt_mode not in {"actual", "median"}:
-        raise ValueError("dt_mode must be 'actual' or 'median'")
+    if dt_mode not in {"target", "actual", "median"}:
+        raise ValueError("dt_mode must be 'target', 'actual', or 'median'")
+    if n_samples < 100:
+        raise ValueError("n_samples must be at least 100")
+    if not 0.0 < extreme_threshold < 1.0:
+        raise ValueError("extreme_threshold must be between 0 and 1")
     out = frame.copy()
     out["day"] = pd.to_datetime(out["day"]).dt.date
     out = out.sort_values(["symbol", "day", "bucket_start"], kind="stable").reset_index(drop=True)
@@ -98,6 +136,15 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
     x_bar, kappa_x = float(params["x_bar"]), float(params["kappa_x"])
     a_bar, kappa_a = float(params.get("a_bar", 0.0)), float(params.get("kappa_a", 0.0))
     m1_use = float(m1) if m1 is not None else params.get("m1")
+    m2_use = float(m2) if m2 is not None else params.get("m2")
+    r_d = float(params.get("r_d", params.get("R_D", 0.0)))
+    fixed_dt = float(target_dt if target_dt is not None else params.get("forecast_target_dt", 1.0))
+    base_seed = int(params.get("forecast_seed", 1729) if seed is None else seed)
+    if dt_mode == "target" and (not np.isfinite(fixed_dt) or fixed_dt <= 0):
+        raise ValueError("target_dt / forecast_target_dt must be positive")
+    cov_cols = {"xx": "P_filt_xx", "xa": "P_filt_xa", "aa": "P_filt_aa"}
+    if m1_use is not None and m2_use is not None and not set(cov_cols.values()).issubset(out.columns):
+        raise ValueError("Full predictive forecasts need filtered covariance columns from filter_with_params")
 
     group_idx = [np.asarray(sorted(idx)) for idx in
                  out.groupby(["symbol", "day"], sort=False, observed=True).groups.values()]
@@ -134,6 +181,101 @@ def add_block_forecasts(frame: pd.DataFrame, params: dict, horizons=DEFAULT_HORI
         if m1_use is not None:
             out[f"fcD_h{h}"] = fc_d
             out[f"deviationD_h{h}"] = d_hat - fc_d
+
+        # Full predictive distribution.  The legacy fc_h/fcD_h columns above
+        # retain their documented plug-in/pseudo-forecast definitions.
+        if m1_use is None or m2_use is None:
+            continue
+        stats = {name: np.full(len(out), np.nan) for name in (
+            "mean", "median", "q05", "q95", "q01", "q99", "prob_positive",
+            "prob_negative", "prob_extreme", "plugin", "directional_mean",
+            "D_mean", "D_q05", "D_q95",
+            "D_var_observation", "D_var_state", "D_var_total", "outside_bounds")}
+        for gi, idx in enumerate(group_idx):
+            med_dt = float(np.nanmedian(dt[idx])) if len(idx) else fixed_dt
+            if h == 1:
+                anchors = [(pos - 1, pos, 1) for pos in range(1, len(idx))]
+            else:
+                anchors = [(a_pos, a_pos + j, j) for a_pos in range(h - 1, len(idx), h)
+                           for j in range(1, h + 1) if a_pos + j < len(idx)]
+            for anchor_pos, target_pos, lead in anchors:
+                anchor, target = int(idx[anchor_pos]), int(idx[target_pos])
+                mean0 = np.array([x_filt[anchor], a_filt[anchor]], dtype=float)
+                cov0 = np.array([[out.at[anchor, cov_cols["xx"]], out.at[anchor, cov_cols["xa"]]],
+                                 [out.at[anchor, cov_cols["xa"]], out.at[anchor, cov_cols["aa"]]]], dtype=float)
+                if not np.isfinite(mean0).all() or not np.isfinite(cov0).all():
+                    continue
+                rng = np.random.default_rng(base_seed + 1009 * h + 7919 * gi + target_pos)
+                vals, vecs = np.linalg.eigh(0.5 * (cov0 + cov0.T))
+                if vals.min() < -1e-9:
+                    raise ValueError("Filtered covariance is not positive semidefinite")
+                root = vecs @ np.diag(np.sqrt(np.clip(vals, 0.0, None)))
+                states = mean0 + rng.standard_normal((int(n_samples), 2)) @ root.T
+                step_durations = []
+                for step in range(1, lead + 1):
+                    future_pos = anchor_pos + step
+                    future_dt = dt[int(idx[future_pos])] if future_pos < len(idx) else np.nan
+                    step_durations.append(fixed_dt if dt_mode == "target" else
+                                          future_dt if dt_mode == "actual" and np.isfinite(future_dt) else med_dt)
+                step_dt = float(step_durations[-1])
+                state_mean = mean0.copy()
+                for step_dt_i in step_durations:
+                    phi, trans_mean, q = ou_transition(step_dt_i, params)
+                    state_mean = trans_mean + phi @ state_mean
+                    states = trans_mean + states @ phi.T
+                    q = 0.5 * (q + q.T)
+                    eig, basis = np.linalg.eigh(q)
+                    if eig.min() < -1e-9:
+                        raise ValueError("OU transition covariance is not positive semidefinite")
+                    qroot = basis @ np.diag(np.sqrt(np.clip(eig, 0.0, None)))
+                    states += rng.standard_normal(states.shape) @ qroot.T
+                x_s, a_s = states[:, 0], states[:, 1]
+                exp_a = np.exp(np.clip(a_s, -50.0, 50.0))
+                d_mean = step_dt * float(m1_use) * exp_a * np.tanh(x_s / 2.0)
+                d_var = np.maximum(step_dt * float(m2_use) * exp_a + r_d, 0.0)
+                d_s = d_mean + rng.standard_normal(int(n_samples)) * np.sqrt(d_var)
+                volume_target = float(params.get("volume_target", np.nan))
+                if "volume_target" in out.columns and np.isfinite(pd.to_numeric(out["volume_target"], errors="coerce").iloc[target]):
+                    volume_target = float(out["volume_target"].iloc[target])
+                if np.isfinite(volume_target) and volume_target > 0:
+                    denominator = volume_target
+                    convention = "fixed_target_volume"
+                else:
+                    denominator = float(step_dt * float(m1_use) * np.mean(exp_a))
+                    convention = "model_expected_total_volume"
+                if not np.isfinite(denominator) or denominator <= 0:
+                    continue
+                y_s = d_s / denominator
+                stats["mean"][target] = float(np.mean(y_s))
+                stats["median"][target] = float(np.median(y_s))
+                for key, qtile in (("q05", .05), ("q95", .95), ("q01", .01), ("q99", .99)):
+                    stats[key][target] = float(np.quantile(y_s, qtile))
+                stats["prob_positive"][target] = float(np.mean(y_s > 0))
+                stats["prob_negative"][target] = float(np.mean(y_s < 0))
+                stats["prob_extreme"][target] = float(np.mean(np.abs(y_s) > extreme_threshold))
+                stats["plugin"][target] = float(np.tanh(state_mean[0] / 2.0))
+                stats["directional_mean"][target] = float(np.mean(np.tanh(x_s / 2.0)))
+                stats["D_mean"][target] = float(np.mean(d_s))
+                stats["D_q05"][target], stats["D_q95"][target] = np.quantile(d_s, [.05, .95])
+                stats["D_var_observation"][target] = float(np.mean(d_var))
+                stats["D_var_state"][target] = float(np.var(d_mean, ddof=0))
+                stats["D_var_total"][target] = float(np.var(d_s, ddof=0))
+                stats["outside_bounds"][target] = float(np.mean(np.abs(y_s) > 1.0))
+                out.at[target, f"fc_volume_convention_h{h}"] = convention
+                out.at[target, f"fc_target_dt_h{h}"] = step_dt
+        names = {"mean": "fc_mean", "median": "fc_median", "q05": "fc_q05",
+                 "q95": "fc_q95", "q01": "fc_q01", "q99": "fc_q99",
+                 "prob_positive": "fc_prob_positive", "prob_negative": "fc_prob_negative",
+                 "prob_extreme": "fc_prob_extreme", "plugin": "fc_plugin",
+                 "directional_mean": "fc_tanh_mean",
+                 "D_mean": "fcD_mean",
+                 "D_q05": "fcD_q05", "D_q95": "fcD_q95",
+                 "D_var_observation": "fcD_var_observation",
+                 "D_var_state": "fcD_var_state", "D_var_total": "fcD_var_total",
+                 "outside_bounds": "fc_outside_bounds"}
+        for key, name in names.items():
+            out[f"{name}_h{h}"] = stats[key]
+        out[f"fc_duration_mode_h{h}"] = dt_mode
     return out
 
 

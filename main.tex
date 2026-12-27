@@ -1,0 +1,617 @@
+\documentclass[12pt,a4paper]{article}
+
+% Overleaf compilation: pdfLaTeX + BibTeX
+% Keep reference.bib in the same Overleaf project directory.
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{times}
+% \usepackage[numbers,sort&compress,super]{natbib}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,
+            citecolor=blue,
+            linkcolor=blue,
+            urlcolor=blue]{hyperref}
+\usepackage{titlesec}
+\usepackage{parskip}
+
+\geometry{margin=1in}
+\setstretch{1.05}
+\titleformat{\section}{\normalfont\bfseries\normalsize}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\bfseries\normalsize}{\thesubsection}{0.5em}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\title{\large\textbf{Order Flow, Latent Trading Activity and Price Behaviour Across Alternative Aggregation Schemes: An Empirical Framework for the Indian Equity Market}}
+\author{\textbf{Akhil CV} \and \textbf{Piyush Pandey} \and \textbf{K.S. Mallikarjun Rao}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This study develops an empirical framework for examining the information content of order flow in the Indian equity market under alternative representations of trading activity. Transaction-level observations are aggregated using calendar-time, transaction-time, volume-time and multifractal-inspired activity-time schemes. Bulk Volume Classification (BVC) is applied to estimate the buying and selling components of traded volume within each bucket.
+
+The study further develops a latent-state framework for modelling directional order-flow pressure and trading activity jointly. The latent variables follow correlated Ornstein--Uhlenbeck processes, while buy and sell transaction arrivals are represented by conditional Poisson processes. Random transaction sizes lead to a compound-Poisson representation of signed traded volume. This construction provides a probabilistic basis for the conditional mean and variance of signed volume and motivates a continuous observation approximation for latent-state filtering.
+
+The primary order-flow measure is rolling signed volume order imbalance (SOI), which captures the direction and persistence of estimated buying or selling pressure. A corresponding rolling absolute imbalance measure is retained to examine the magnitude of directional activity independently of its sign. The framework also investigates the relationship between latent order-flow conditions and subsequent price behaviour, including the identification of unusually elevated directional-flow episodes.
+
+The empirical analysis compares alternative aggregation schemes and evaluates whether the representation of trading activity affects the estimated characteristics of order flow. BVC-based imbalance is treated as an estimate of aggregate directional volume and not as direct identification of informed traders.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Order flow; signed volume imbalance; latent-state model; Ornstein--Uhlenbeck process; Poisson process; compound Poisson process; Bulk Volume Classification; volume-time aggregation; Indian equity market.
+
+\section{Introduction}
+
+The measurement of order flow depends partly on the manner in which transactions are aggregated. Individual executions may be grouped using fixed time intervals, a fixed number of transactions or a target traded volume. Each representation describes market activity differently and may therefore produce different estimates of buying and selling pressure.
+
+This study examines whether the statistical properties and information content of estimated order flow depend on the aggregation scheme. It uses transaction-level data from the Indian equity market and considers calendar-time, transaction-time, volume-time and multifractal-inspired activity-time aggregation.
+
+Bulk Volume Classification (BVC) is used to estimate the buying and selling components of traded volume within each aggregation interval. The resulting signed volume imbalance provides an estimate of net directional volume associated with each bucket. Absolute imbalance is also retained to measure the magnitude of directional activity without regard to its sign. BVC is an aggregate classification procedure and does not identify the aggressor side of every individual execution \citet{easley2012flow,easley2015discerning,panayides2019bvc}.
+
+A further objective is to distinguish observed order-flow imbalance from the underlying trading conditions that may generate it. An observed imbalance is a noisy aggregate outcome. It may reflect a persistent directional preference, a temporary concentration of trading activity, or a combination of both. Consequently, the same observed imbalance can arise under different underlying market conditions.
+
+To examine these dimensions jointly, the study introduces a latent-state model with two components: a directional-pressure state and an activity-intensity state. Both states evolve as correlated Ornstein--Uhlenbeck processes. Conditional on these states, buy and sell transaction arrivals are modelled using Poisson intensities. Random transaction sizes extend the count-process construction to signed traded volume through a compound-Poisson representation.
+
+The model provides a structured way to relate latent directional pressure and trading activity to observed signed-volume imbalance. It also provides conditional moment expressions that can be used to construct a continuous observation approximation for state estimation.
+
+The main empirical quantity of interest is rolling signed volume order imbalance (SOI). Unlike an absolute imbalance measure, SOI preserves the direction of estimated net buying or selling activity. Its rolling construction allows the persistence of directional pressure to be examined over a sequence of buckets. A rolling absolute imbalance measure is retained as a complementary measure of directional activity magnitude.
+
+The study also investigates the relationship between estimated order flow and subsequent price behaviour. These analyses consider whether directional pressure is associated with subsequent returns, whether elevated activity coincides with larger price movements, and whether unusual flow conditions are common across related securities.
+
+BVC-derived quantities are estimates of aggregate buying and selling volume. They do not identify individual traders, parent orders or the information status of market participants. Similarly, an elevated imbalance is not, by itself, evidence of informed trading. The empirical objective is to examine the behaviour and information content of the estimated flow measures.
+
+\subsection{Research Objectives}
+The study has the following objectives:
+\begin{enumerate}
+\item Construct alternative representations of intraday trading activity using calendar-time, transaction-time, volume-time and multifractal-inspired activity-time aggregation.
+\item Examine bucket homogeneity using transaction count, traded volume, bucket duration, transaction intensity and price variation.
+\item Estimate buying and selling volume using BVC and construct signed and absolute order-imbalance measures.
+\item Develop a latent-state model that jointly represents directional pressure and trading activity.
+\item Derive the conditional moments of signed traded volume under a compound-Poisson transaction-size model.
+\item Estimate latent directional pressure and activity intensity using state-space filtering.
+\item Construct rolling signed and absolute volume-imbalance measures and investigate their temporal properties.
+\item Evaluate the relationship between estimated order flow, latent states and subsequent price behaviour.
+\item Examine whether unusually elevated directional-flow conditions are associated with subsequent price movements and are shared across securities.
+\end{enumerate}
+
+\subsection{Research Questions}
+\begin{enumerate}
+\item How does the aggregation scheme affect the statistical properties of estimated order flow?
+\item Can directional pressure and trading activity be represented as distinct but correlated latent processes?
+\item Does the compound-Poisson construction provide a useful probabilistic representation of signed traded volume?
+\item Can the latent-state model distinguish a change in directional pressure from an increase in overall trading activity?
+\item Does rolling signed volume imbalance contain information about subsequent price behaviour?
+\item How does the information content of signed imbalance differ from that of absolute imbalance?
+\item Are unusual directional-flow conditions associated with subsequent price movements or elevated realised volatility?
+\item Do elevated-flow conditions in one security coincide with similar conditions in related securities?
+\end{enumerate}
+
+\section{Literature Review}
+
+\subsection{Information Asymmetry and Order-Flow Measures}
+The relationship between trading activity and information asymmetry has been studied using models that distinguish informed from uninformed market participation. The Probability of Informed Trading (PIN) framework provides a structural approach in which the arrival of buy and sell orders is related to information events and the trading activity of different participant groups. \citet{easley2002arrival} study time variation in the arrival rates of informed and uninformed trades, providing a basis for considering the temporal behaviour of trading intensity.
+
+A related line of research examines the risk faced by liquidity providers when incoming order flow may contain information. \citet{easley2012flow} develop the VPIN construction using volume-based aggregation and estimated buying and selling volume. Their related work on flow toxicity considers the implications of information-related order flow for liquidity provision \citet{easley2011exchange}.
+
+A structural model of informed and uninformed trade arrivals and a measure constructed from observed volume imbalance are different approaches. A high value of an imbalance-based measure does not, on its own, establish that the observed trades were initiated by informed participants. In this study, BVC-derived measures are treated as estimates of aggregate order flow. Their information content is examined through their relationship with subsequent market behaviour.
+
+\subsection{Bulk Volume Classification and Trade Direction}
+Estimating buying and selling activity is an important part of empirical order-flow analysis. \citet{leeready1991} describe a procedure for inferring trade direction from intraday transaction and quote information.
+
+Bulk Volume Classification provides an alternative approach by estimating the buying and selling components of traded volume over an aggregation interval. Instead of assigning a direction to each execution, BVC uses price movement across a bucket to estimate the proportions of volume associated with buying and selling pressure. The resulting quantities depend on the assumed distribution and scale of bucket returns \citet{easley2012flow,easley2015discerning}.
+
+\citet{panayides2019bvc} examine BVC and information detection using equity-market data. The present study uses BVC to estimate buying and selling volume under alternative aggregation schemes. It does not seek to identify the trader responsible for an execution. Instead, it examines the behaviour of aggregate imbalance measures under different representations of trading activity and their relationship with subsequent price behaviour.
+
+\subsection{Order Imbalance and Price Behaviour in the Indian Market}
+The information content of order imbalance has also been investigated in the Indian order-driven market. \citet{tripathi2021indian} examine order imbalance in actively traded NSE securities using trade-direction classifications and consider its relationship with short-horizon returns and liquidity.
+
+This provides a relevant context for studying order-flow information in Indian equities. The present study estimates buying and selling volume using BVC at the level of an aggregated trading bucket. It also considers alternative aggregation clocks and introduces a latent representation of directional pressure and trading activity.
+
+\subsection{Market-Wide Activity and Relationships Across Securities}
+Trading conditions in an individual security may occur alongside changes in broader market activity. \citet{cftcsec2010} on the market events of May 2010 documents interactions between trading activity in index futures and individual equity securities during a period of substantial market disruption.
+
+\citet{menkveldyueshen2017} examine fragmented markets and cross-market arbitrage in the context of the same event. These studies provide context for examining market-wide and security-specific trading conditions. They do not establish that a BVC-based measure of flow toxicity is transmitted between an index and its constituents. Such relationships remain empirical questions in the present study.
+
+\subsection{Positioning of the Present Study}
+The literature provides the background for four elements of the present framework: structural approaches to information-related trading, volume-based measures of order-flow imbalance, BVC-based estimation of aggregate buying and selling volume, and the relationship between order imbalance and price behaviour.
+
+The present study brings these elements together under alternative aggregation schemes. It examines the resulting buckets, estimates aggregate signed volume using BVC, and introduces a latent-state model to distinguish directional pressure from overall trading activity. Rolling signed and absolute flow measures are then used to study directional persistence and imbalance magnitude. Subsequent analyses examine price behaviour and relationships across securities.
+
+\section{Data}
+\subsection{Sample and Instruments}
+The empirical sample comprises the selected Indian equity index and its constituent securities. The final sample description will specify the observation period, index definition and constituent-selection rule. Where historical constituent membership is available, changes in index composition will be considered in constructing the sample.
+
+\subsection{Trade Data and Variables}
+The analysis requires transaction-level observations containing, at minimum, an instrument identifier, execution timestamp, execution price and executed quantity. The timestamp precision and data frequency will be documented. Filters applied to auctions, off-market trades, corrections, cancellations, abnormal records and non-continuous trading periods will also be specified.
+
+\begin{table}[H]
+\centering
+\caption{Required Trade Data Fields}
+\begin{tabular}{p{0.28\textwidth}p{0.62\textwidth}}
+\toprule
+\textbf{Field} & \textbf{Purpose} \\
+\midrule
+Instrument identifier & Identify the security associated with each execution. \\
+Execution timestamp & Order executions and construct alternative aggregation schemes. \\
+Execution price & Calculate price changes and bucket-level returns. \\
+Executed quantity & Calculate traded volume and estimate buying and selling volume. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Methodology}
+\subsection{Construction of Intraday Trading Buckets}
+Let the transactions for a security be ordered by execution timestamp. Calendar-time buckets contain transactions within fixed-duration intervals. Transaction-time buckets contain a specified number of executions. Volume-time buckets are formed until a predefined cumulative traded-volume target is reached. An activity-time construction uses a cumulative activity measure based on multiple time scales.
+
+Aggregation is performed separately for each trading day. Individual executions are not split between buckets. A volume bucket may exceed its target when the final transaction assigned to it causes the cumulative volume to cross the target.
+
+For each bucket \(j\), retain transaction count \(N_j\), total volume \(V_j\), start and end timestamps, and opening, highest, lowest and closing transaction prices.
+
+\subsection{Bucket Homogeneity Analysis}
+The buckets are compared using transaction count, traded volume, duration, volume per transaction, transaction intensity and price variation. Both pooled dispersion and within-day dispersion are reported. Lower dispersion in a variable is interpreted as greater homogeneity with respect to that variable, not as evidence of greater information content.
+
+\subsection{Bulk Volume Classification}
+Let \(C_j\) denote the closing transaction price of bucket \(j\). The within-day close-to-close log return is
+\begin{equation}
+r_j=\log\left(\frac{C_j}{C_{j-1}}\right).
+\end{equation}
+The return is calculated relative to the preceding bucket within the same trading day. The first bucket of each day has no preceding within-day bucket and is assigned a neutral buying fraction of \(0.5\).
+
+The return is standardised using a past-only estimate of its scale:
+\begin{equation}
+z_j=\frac{r_j}{\widehat{\sigma}_j}.
+\end{equation}
+The estimate \(\widehat{\sigma}_j\) excludes the current return. Let \(F\) denote the selected cumulative distribution function. The estimated buying fraction is
+\begin{equation}
+\widehat p_j=F(z_j).
+\end{equation}
+The default specification uses the standard Normal distribution. Student-\(t\) alternatives may be considered as a robustness exercise.
+
+The estimated buying and selling volumes are
+\begin{align}
+\widehat V_j^B&=V_j\widehat p_j,\\
+\widehat V_j^S&=V_j(1-\widehat p_j).
+\end{align}
+The BVC-estimated signed volume is
+\begin{equation}
+\widehat D_j=\widehat V_j^B-\widehat V_j^S
+=V_j\left[2F(z_j)-1\right].
+\end{equation}
+The corresponding bucket-level normalised signed imbalance is
+\begin{equation}
+SOI_j=\frac{\widehat D_j}{V_j}=2F(z_j)-1,
+\end{equation}
+for positive bucket volume. This is an estimate of aggregate signed volume, not a direct observation of aggressor-side execution volume.
+
+\subsection{Latent Directional Pressure and Trading Activity}
+Observed signed volume reflects at least two dimensions of market activity. One concerns the relative intensity of buying and selling arrivals. The other concerns the overall rate at which transactions occur. To represent these dimensions separately, introduce the latent state
+\begin{equation}
+S_t=\begin{bmatrix}X_t\\A_t\end{bmatrix},
+\end{equation}
+where \(X_t\) represents latent directional pressure and \(A_t\) represents latent trading activity intensity. A positive value of \(X_t\) indicates greater relative buy-side intensity, while a negative value indicates greater relative sell-side intensity. The state \(A_t\) controls the overall transaction activity level.
+
+\subsubsection{Correlated Ornstein--Uhlenbeck dynamics}
+The continuous-time state equations are
+\begin{align}
+dX_t&=-\kappa_X(X_t-\bar X)\,dt+\sigma_X\,dW_t^X,\\
+dA_t&=-\kappa_A(A_t-\bar A)\,dt+\sigma_A\,dW_t^A,
+\end{align}
+with correlated Brownian innovations
+\begin{equation}
+dW_t^X\,dW_t^A=\rho\,dt.
+\end{equation}
+The parameters \(\kappa_X,\kappa_A\) determine the mean-reversion speeds, \(\bar X,\bar A\) are the long-run means, and \(\sigma_X,\sigma_A\) are the diffusion scales. The parameter \(\rho\) controls the instantaneous correlation between the two Brownian innovations.
+
+\subsubsection{Daily initialisation and intraday time}
+The state process is estimated separately within each trading day. The elapsed time used in the state transition is measured between successive bucket endpoints within the same symbol-day:
+\begin{equation}
+\Delta_{d,j}=t^{\mathrm{end}}_{d,j}-t^{\mathrm{end}}_{d,j-1},\qquad j\geq 2.
+\end{equation}
+The overnight interval is excluded. The first bucket of a new trading day is not connected to the preceding day's final bucket through an overnight transition.
+
+The daily initial prior is set to the stationary distribution implied by the model parameters:
+\begin{equation}
+S_{d,0}\sim N(\mu_\infty,P_\infty),\qquad
+\mu_\infty=\begin{bmatrix}\bar X\\\bar A\end{bmatrix}.
+\end{equation}
+The stationary covariance is
+\begin{equation}
+P_\infty=\begin{bmatrix}
+\dfrac{\sigma_X^2}{2\kappa_X}&\dfrac{\rho\sigma_X\sigma_A}{\kappa_X+\kappa_A}\\[7pt]
+\dfrac{\rho\sigma_X\sigma_A}{\kappa_X+\kappa_A}&\dfrac{\sigma_A^2}{2\kappa_A}
+\end{bmatrix}.
+\end{equation}
+Parameters are estimated using the calibration sample and held fixed during out-of-sample filtering. The state distribution is reinitialised each day; the model parameters are not re-estimated at the start of every day.
+
+This convention defines the latent processes as intraday processes. Overnight price changes may be retained for separate price-gap analysis, but are not treated as intraday BVC observations or as elapsed time in the OU transition.
+
+\subsection{Conditional Poisson Transaction Arrivals}
+Conditional on the latent states, buy and sell transaction arrivals are represented by independent Poisson processes. Define the buy-side probability and total activity intensity as
+\begin{equation}
+p_t=\frac{1}{1+\exp(-X_t)},\qquad \lambda_t=\exp(A_t).
+\end{equation}
+The buy and sell intensities are
+\begin{equation}
+\lambda_t^+=\exp(A_t)p_t,\qquad
+\lambda_t^-=\exp(A_t)(1-p_t).
+\end{equation}
+Their sum and difference are
+\begin{align}
+\lambda_t^++\lambda_t^-&=\exp(A_t),\\
+\lambda_t^+-\lambda_t^-&=\exp(A_t)(2p_t-1)
+=\exp(A_t)\tanh\left(\frac{X_t}{2}\right).
+\end{align}
+For an interval of length \(\Delta\), conditional on the states being approximately constant over the interval,
+\begin{align}
+N^+\mid X,A&\sim\operatorname{Poisson}(\lambda^+\Delta),\\
+N^-\mid X,A&\sim\operatorname{Poisson}(\lambda^-\Delta).
+\end{align}
+The count difference \(D^N=N^+-N^-\) follows a Skellam distribution under conditional independence. Its conditional moments are
+\begin{align}
+E[D^N\mid X,A]&=\Delta\exp(A)\tanh\left(\frac{X}{2}\right),\\
+\operatorname{Var}(D^N\mid X,A)&=\Delta\exp(A).
+\end{align}
+The Skellam result applies to the difference in buy and sell counts. Since the empirical variable of interest is signed traded volume, transaction sizes must also be incorporated.
+
+\subsection{Compound-Poisson Signed Traded Volume}
+Let \(M\) denote the positive size of an individual transaction. Initially, buy and sell transactions are assumed to share the same transaction-size distribution, with finite moments
+\begin{equation}
+m_1=E[M],\qquad m_2=E[M^2].
+\end{equation}
+The first moment \(m_1\) is the expected transaction size. The second raw moment \(m_2\) is the expected squared transaction size; it is not the variance of transaction size.
+
+Define total buy and sell volumes over an interval of length \(\Delta\) as
+\begin{equation}
+V^+=\sum_{i=1}^{N^+}M_i^+,
+\qquad V^-=\sum_{i=1}^{N^-}M_i^-.
+\end{equation}
+The signed volume difference is \(D^V=V^+-V^-\). Conditional on the latent states,
+\begin{align}
+E[V^+\mid X,A]&=\lambda^+\Delta m_1,\\
+E[V^-\mid X,A]&=\lambda^-\Delta m_1.
+\end{align}
+Therefore,
+\begin{align}
+E[D^V\mid X,A]
+&=\Delta m_1(\lambda^+-\lambda^-)\\
+&=\boxed{\Delta m_1\exp(A)\tanh\left(\frac{X}{2}\right)}.
+\end{align}
+
+For a compound-Poisson sum, the variance equals the Poisson arrival mean multiplied by the raw second moment of the mark distribution. Thus,
+\begin{align}
+\operatorname{Var}(V^+\mid X,A)&=\lambda^+\Delta m_2,\\
+\operatorname{Var}(V^-\mid X,A)&=\lambda^-\Delta m_2.
+\end{align}
+Under conditional independence between buy and sell arrivals and their transaction sizes,
+\begin{align}
+\operatorname{Var}(D^V\mid X,A)
+&=\Delta m_2(\lambda^++\lambda^-)\\
+&=\boxed{\Delta m_2\exp(A)}.
+\end{align}
+The equal buy-side and sell-side mark-distribution assumption is a simplifying specification. It may be relaxed by allowing different buy and sell mark moments. The initial implementation estimates \(m_1\) and \(m_2\) from unsigned individual transaction sizes and examines their stability across securities and trading days.
+
+\subsection{Observation Equation and Filtering Approximation}
+The BVC procedure produces an estimated signed volume for each bucket:
+\begin{equation}
+\widehat D_j=V_j\left[2F\left(\frac{r_j}{\widehat\sigma_j}\right)-1\right].
+\end{equation}
+This quantity is used as the observed proxy for the latent signed-volume outcome. The compound-Poisson model implies the conditional mean
+\begin{equation}
+\mu_j^D(X_j,A_j)=\Delta_jm_1\exp(A_j)\tanh\left(\frac{X_j}{2}\right),
+\end{equation}
+and conditional variance
+\begin{equation}
+v_j^D(A_j)=\Delta_jm_2\exp(A_j).
+\end{equation}
+For state estimation, the signed-volume observation is approximated by a Gaussian distribution with these conditional moments:
+\begin{equation}
+\widehat D_j\mid X_j,A_j\ \dot\sim\ N\left(
+\Delta_jm_1e^{A_j}\tanh\left(\frac{X_j}{2}\right),
+\Delta_jm_2e^{A_j}+R_D\right).
+\end{equation}
+Here \(R_D\) is an additional observation-error component that allows for discrepancy between the latent signed-volume outcome and the BVC estimate. This is a moment-matched quasi-likelihood approximation. It does not assert that the underlying signed volume is exactly Gaussian or that the BVC estimate follows an exact compound-Poisson distribution.
+
+\subsubsection{Activity-duration information}
+The elapsed time between successive bucket endpoints may provide additional information about trading activity. Under fixed-volume bucket construction, higher trading intensity will generally be associated with shorter bucket durations. An approximate activity observation is
+\begin{equation}
+\log(\Delta_j)=c_\Delta-A_j+\epsilon_j^\Delta.
+\end{equation}
+The coefficient \(c_\Delta\) absorbs the volume target and other scale constants. This equation is an approximation rather than an exact independent observation equation. Bucket endpoints are generated by the volume threshold, making duration an endogenous stopping-time quantity. The first bucket of each trading day has no preceding within-day endpoint; its duration is not constructed using the overnight gap. Its duration observation is omitted or treated separately.
+
+\subsection{Discrete-Time OU Transition}
+For irregularly spaced bucket endpoints, the continuous-time OU processes are discretised using the actual elapsed time between successive endpoints:
+\begin{align}
+X_j&=\bar X+e^{-\kappa_X\Delta_j}(X_{j-1}-\bar X)+\eta_j^X,\\
+A_j&=\bar A+e^{-\kappa_A\Delta_j}(A_{j-1}-\bar A)+\eta_j^A.
+\end{align}
+The innovation variances are
+\begin{align}
+q_X(\Delta_j)&=\frac{\sigma_X^2}{2\kappa_X}\left(1-e^{-2\kappa_X\Delta_j}\right),\\
+q_A(\Delta_j)&=\frac{\sigma_A^2}{2\kappa_A}\left(1-e^{-2\kappa_A\Delta_j}\right),
+\end{align}
+and the innovation covariance is
+\begin{equation}
+q_{XA}(\Delta_j)=\frac{\rho\sigma_X\sigma_A}{\kappa_X+\kappa_A}
+\left(1-e^{-(\kappa_X+\kappa_A)\Delta_j}\right).
+\end{equation}
+The elapsed time is measured in a consistent unit, such as minutes. The parameters must use the corresponding time convention.
+
+\subsection{Parameter Estimation and Latent-State Filtering}
+The model parameters are estimated using the calibration sample. Estimation is performed over chronological training days, with subsequent days reserved for out-of-sample assessment. The parameter vector includes the OU mean-reversion parameters, long-run means, diffusion scales, innovation correlation and observation-error parameters retained in the selected specification. The transaction-size moments \(m_1\) and \(m_2\) are initially estimated from unsigned individual transaction sizes and treated as fixed inputs during latent-state calibration.
+
+The initial estimation procedure uses a constrained quasi-likelihood objective. A multi-start L-BFGS-B optimiser is a suitable default because the parameters have natural bounds and the objective may contain local optima. Parameter transformations may be used to enforce positivity and correlation constraints.
+
+The filtering procedure estimates the conditional distribution of the latent state using the nonlinear observation relationship. An Unscented Kalman Filter (UKF) is considered as the primary approximate filter, with an Extended Kalman Filter or another suitable approximation used as a benchmark.
+
+The filter is not intended primarily as a forecasting device. Its main purpose is to estimate latent directional pressure and activity and to identify deviations from their usual within-day behaviour. Fitted parameters are held fixed during out-of-sample filtering. The latent state is reinitialised at the beginning of each trading day using the stationary prior.
+
+\subsection{Rolling Signed Volume Order Imbalance}
+The principal empirical measure is rolling signed volume order imbalance. For a rolling window of \(W\) buckets, define
+\begin{equation}
+\boxed{SOI_{t,W}=\frac{\displaystyle\sum_{j=t-W+1}^{t}\widehat D_j}
+{\displaystyle\sum_{j=t-W+1}^{t}V_j}.}
+\end{equation}
+The measure preserves the direction of cumulative estimated order flow. A positive value indicates net estimated buying volume over the window, while a negative value indicates net estimated selling volume. Values closer to zero indicate that accumulated signed volume is small relative to total traded volume.
+
+The measure is bounded between \(-1\) and \(1\), provided that BVC buy and sell estimates are non-negative and sum to total volume. SOI is the primary variable for studying directional persistence and subsequent price behaviour.
+
+\subsection{Rolling Absolute Volume Imbalance}
+A complementary measure is constructed by summing the absolute bucket-level signed volume:
+\begin{equation}
+\boxed{AVOI_{t,W}=\frac{\displaystyle\sum_{j=t-W+1}^{t}|\widehat D_j|}
+{\displaystyle\sum_{j=t-W+1}^{t}V_j}.}
+\end{equation}
+This measure captures the magnitude of directional imbalance over the rolling window without allowing buying and selling imbalances in different buckets to cancel each other. For equal-volume buckets, this is a VPIN-style rolling absolute imbalance construction. It is not treated as a direct estimate of the probability of informed trading.
+
+In general,
+\begin{equation}
+\left|\sum_j\widehat D_j\right|\neq\sum_j|\widehat D_j|.
+\end{equation}
+SOI measures net directional persistence, whereas AVOI measures accumulated absolute imbalance. Both are retained because they describe different aspects of order flow. The rolling-window convention is specified separately from the within-day latent-state reset. Resetting the state filter each day does not, by itself, require the SOI or AVOI window to reset.
+
+\subsection{Latent-State Interpretation and Abnormal Activity}
+The filtered directional state \(X_j\) and activity state \(A_j\) provide complementary descriptions of the observed order-flow environment. A change in \(X_j\) indicates a change in the estimated relative balance between buy and sell arrival intensities. A change in \(A_j\) indicates a change in the overall activity level.
+
+The states can distinguish elevated activity with little directional preference, strong directional pressure under ordinary activity, and simultaneous increases in activity and directional pressure. The estimated states should be examined together with observed SOI and AVOI. The latent state is not a replacement for the observed imbalance measure; it provides a model-based representation of conditions associated with that measure.
+
+Abnormal activity may be investigated using deviations of the filtered activity state from its estimated reference level. Directional abnormality may be investigated using the filtered directional state and its uncertainty. Thresholds should use past data only, and their sensitivity should be reported.
+
+\subsection{Price-Impact Analysis}
+For a horizon of \(h\) subsequent buckets, define the forward return
+\begin{equation}
+R_{t,h}=\log\left(\frac{C_{t+h}}{C_t}\right).
+\end{equation}
+The signed-flow relationship can be examined using
+\begin{equation}
+PI_{t,h}=SOI_{t,W}R_{t,h}.
+\end{equation}
+A positive value indicates that the subsequent price movement is in the direction of the estimated rolling imbalance. A negative value indicates movement in the opposite direction.
+
+The analysis distinguishes contemporaneous association, the relationship between past order flow and subsequent returns, price persistence after elevated-flow episodes, and the relationship between activity intensity and subsequent realised volatility. Forward outcomes should be constructed within the relevant trading day when the objective is to study intraday price behaviour. Overnight returns should be analysed separately rather than silently included in an intraday horizon. Where transaction prices are used, the resulting measures are transaction-price return proxies. They are not direct estimates of permanent or temporary price impact without an additional identification strategy and an appropriate price benchmark.
+
+\subsection{Empirical Validation and Robustness}
+The empirical evaluation includes:
+\begin{enumerate}
+\item \textbf{Bucket integrity:} verify timestamps, ordering, volume totals, transaction counts and day boundaries.
+\item \textbf{BVC sensitivity:} compare Normal and Student-\(t\) specifications and alternative past-only volatility estimates.
+\item \textbf{Mark distribution:} examine individual transaction sizes and estimates of \(m_1\) and \(m_2\).
+\item \textbf{OU transition diagnostics:} verify transition moments under irregular elapsed times and examine parameter stability.
+\item \textbf{Filter diagnostics:} examine convergence, state uncertainty, innovation behaviour and sensitivity to initialisation.
+\item \textbf{Residual diagnostics:} investigate temporal dependence, heteroscedasticity and remaining systematic structure in signed-volume residuals.
+\item \textbf{Activity-state diagnostics:} compare filtered activity with observed bucket duration and total volume.
+\item \textbf{Directional-state diagnostics:} compare filtered directional pressure with BVC signed volume and rolling SOI.
+\item \textbf{Simulation recovery:} generate synthetic observations from known parameters and examine parameter recovery.
+\item \textbf{Out-of-sample evaluation:} hold parameters fixed and evaluate the filter on chronologically later days.
+\item \textbf{Aggregation comparison:} examine whether latent-state and rolling-flow characteristics differ across aggregation schemes.
+\item \textbf{Price-behaviour evaluation:} examine forward returns and realised volatility without using future outcomes in current flow variables.
+\end{enumerate}
+
+The Gaussian observation approximation should be assessed against the empirical distribution of signed-volume residuals. Where it is inadequate, alternative observation specifications may be considered. The moment-matched Gaussian model should not be described as an exact compound-Poisson likelihood.
+
+\section{Results}
+The results section will report the sample construction, bucket characteristics, BVC diagnostics, latent-state calibration, filter validation, rolling SOI and AVOI behaviour, and the relationship between estimated order flow and subsequent price behaviour.
+
+\section{Discussion}
+The discussion will distinguish the empirical properties of observed imbalance from the interpretation of the latent states. In particular, it will assess whether the model separates changes in directional pressure from changes in overall activity, and whether the estimated states add information beyond the directly observed rolling measures. It will also consider the limitations of BVC estimation, the compound-Poisson assumptions, the Gaussian filtering approximation, and the treatment of each trading day as a separate intraday state-estimation period.
+
+\section{Conclusion}
+The study develops an empirical framework for examining order flow under alternative aggregation schemes and introduces a latent-state representation of directional pressure and trading activity. The conditional Poisson arrival model and compound-Poisson transaction-size construction provide the conditional moments used in the signed-volume observation approximation. Rolling signed volume imbalance is the primary measure of persistent directional flow, while rolling absolute imbalance provides a complementary measure of imbalance magnitude. The empirical conclusions will be based on the completed calibration, diagnostic and out-of-sample analyses. The framework does not equate large imbalance with informed trading; instead, it examines whether the estimated flow measures and latent states are associated with subsequent market behaviour.
+
+\appendix
+\section{Derivation of the Poisson and Compound-Poisson Relationships}
+
+\subsection{Buy and Sell Arrival Processes}
+Conditional on the latent state, let the buy and sell arrival counts over an interval of length \(\Delta\) be
+\begin{equation}
+N^+\sim\operatorname{Poisson}(\lambda^+\Delta),\qquad
+N^-\sim\operatorname{Poisson}(\lambda^-\Delta),
+\end{equation}
+with conditional independence. Define the count difference \(D^N=N^+-N^-\). Its probability-generating function is
+\begin{align}
+G_{D^N}(z)
+&=E[z^{N^+-N^-}\\
+&=E[z^{N^+}E[z^{-N^-}\\
+&=\exp\left\{\lambda^+\Delta(z-1)+\lambda^-\Delta(z^{-1}-1)\right\}.
+\end{align}
+This is the probability-generating function of the Skellam distribution. Therefore,
+\begin{equation}
+D^N\sim\operatorname{Skellam}(\lambda^+\Delta,\lambda^-\Delta).
+\end{equation}
+The conditional mean and variance are
+\begin{align}
+E[D^N\mid X,A]&=\Delta(\lambda^+-\lambda^-),\\
+\operatorname{Var}(D^N\mid X,A)&=\Delta(\lambda^++\lambda^-).
+\end{align}
+The Skellam distribution is the distribution of the difference in buy and sell counts under the conditional independent-Poisson assumption. It is not the distribution of signed traded volume when transaction sizes vary.
+
+\subsection{Logistic Directional Probability and the Hyperbolic Tangent}
+The model defines the buy-side probability as
+\begin{equation}
+p=\frac{1}{1+\exp(-X)}.
+\end{equation}
+The difference between buy and sell probabilities is
+\begin{align}
+2p-1
+&=\frac{2}{1+\exp(-X)}-1\\
+&=\frac{1-\exp(-X)}{1+\exp(-X)}\\
+&=\frac{\exp(X)-1}{\exp(X)+1}\\
+&=\tanh\left(\frac{X}{2}\right).
+\end{align}
+Thus,
+\begin{equation}
+\boxed{2p-1=\tanh(X/2).}
+\end{equation}
+Since \(\lambda=\exp(A)\),
+\begin{align}
+\lambda^+-\lambda^-
+&=\lambda p-\lambda(1-p)\\
+&=\lambda(2p-1)\\
+&=\boxed{\exp(A)\tanh(X/2)}.
+\end{align}
+
+\subsection{Compound-Poisson Mean}
+Let individual transaction sizes have moments \(m_1=E[M]\) and \(m_2=E[M^2]\). Total buy and sell volumes are
+\begin{equation}
+V^+=\sum_{i=1}^{N^+}M_i^+,
+\qquad V^-=\sum_{i=1}^{N^-}M_i^-.
+\end{equation}
+Conditional on the number of buy transactions,
+\begin{equation}
+E[V^+\mid N^+]=N^+m_1.
+\end{equation}
+Taking expectations,
+\begin{equation}
+E[V^+\mid X,A]=E[N^+\mid X,A]m_1=\lambda^+\Delta m_1.
+\end{equation}
+Similarly, \(E[V^-\mid X,A]=\lambda^-\Delta m_1\). For signed volume \(D^V=V^+-V^-\),
+\begin{align}
+E[D^V\mid X,A]
+&=E[V^+\mid X,A]-E[V^-\mid X,A]\\
+&=\Delta m_1(\lambda^+-\lambda^-)\\
+&=\boxed{\Delta m_1\exp(A)\tanh(X/2)}.
+\end{align}
+
+\subsection{Compound-Poisson Variance}
+For a compound-Poisson sum \(V=\sum_{i=1}^{N}M_i\), with \(N\sim\operatorname{Poisson}(\mu)\), the law of total variance gives
+\begin{equation}
+\operatorname{Var}(V)=E[\operatorname{Var}(V\mid N)]+\operatorname{Var}(E[V\mid N]).
+\end{equation}
+Conditional on \(N\),
+\begin{equation}
+E[V\mid N]=Nm_1,
+\qquad \operatorname{Var}(V\mid N)=N\operatorname{Var}(M).
+\end{equation}
+Since \(E[N]=\operatorname{Var}(N)=\mu\),
+\begin{align}
+\operatorname{Var}(V)
+&=\mu\operatorname{Var}(M)+\mu m_1^2\\
+&=\mu\left(\operatorname{Var}(M)+m_1^2\right)\\
+&=\mu E[M^2]\\
+&=\mu m_2.
+\end{align}
+It follows that
+\begin{align}
+\operatorname{Var}(V^+\mid X,A)&=\lambda^+\Delta m_2,\\
+\operatorname{Var}(V^-\mid X,A)&=\lambda^-\Delta m_2.
+\end{align}
+Under conditional independence,
+\begin{align}
+\operatorname{Var}(D^V\mid X,A)
+&=\operatorname{Var}(V^+\mid X,A)+\operatorname{Var}(V^-\mid X,A)\\
+&=\Delta m_2(\lambda^++\lambda^-)\\
+&=\boxed{\Delta m_2\exp(A)}.
+\end{align}
+The raw second moment \(m_2\), rather than the mark variance alone, appears because both random transaction sizes and the random number of arrivals contribute to the compound-Poisson variance.
+
+\subsection{Gaussian Moment-Matched Observation Approximation}
+The compound-Poisson signed-volume distribution is generally not Gaussian. Its conditional mean and variance are nevertheless available analytically. The filtering approximation uses a Gaussian distribution with the same first two conditional moments:
+\begin{equation}
+D^V\mid X,A\ \dot\sim\ N\left(\Delta m_1e^A\tanh(X/2),\Delta m_2e^A\right).
+\end{equation}
+For the BVC-estimated signed-volume observation, an additional measurement-error component may be included:
+\begin{equation}
+\widehat D\mid X,A\ \dot\sim\ N\left(\Delta m_1e^A\tanh(X/2),\Delta m_2e^A+R_D\right).
+\end{equation}
+This is a moment-matched quasi-likelihood approximation. It does not establish that BVC-estimated signed volume is generated by an exact compound-Poisson process.
+
+\section{Irregular-Time OU Transition and Stationary Distribution}
+Consider the scalar OU process
+\begin{equation}
+dX_t=-\kappa(X_t-\bar X)dt+\sigma dW_t.
+\end{equation}
+Its solution over elapsed time \(\Delta\) is
+\begin{equation}
+X_{t+\Delta}=\bar X+e^{-\kappa\Delta}(X_t-\bar X)+
+\sigma\int_t^{t+\Delta}e^{-\kappa(t+\Delta-s)}dW_s.
+\end{equation}
+The conditional expectation is
+\begin{equation}
+E[X_{t+\Delta}\mid X_t]=\bar X+e^{-\kappa\Delta}(X_t-\bar X).
+\end{equation}
+The innovation variance is
+\begin{align}
+q(\Delta)&=\sigma^2\int_0^\Delta e^{-2\kappa u}du\\
+&=\boxed{\frac{\sigma^2}{2\kappa}(1-e^{-2\kappa\Delta})}.
+\end{align}
+For the correlated two-state process, the cross-innovation covariance is
+\begin{align}
+q_{XA}(\Delta)
+&=\rho\sigma_X\sigma_A\int_0^\Delta e^{-(\kappa_X+\kappa_A)u}du\\
+&=\boxed{\frac{\rho\sigma_X\sigma_A}{\kappa_X+\kappa_A}
+(1-e^{-(\kappa_X+\kappa_A)\Delta})}.
+\end{align}
+The stationary variances and covariance are
+\begin{align}
+\operatorname{Var}(X)&=\frac{\sigma_X^2}{2\kappa_X},\\
+\operatorname{Var}(A)&=\frac{\sigma_A^2}{2\kappa_A},\\
+\operatorname{Cov}(X,A)&=\frac{\rho\sigma_X\sigma_A}{\kappa_X+\kappa_A}.
+\end{align}
+These quantities define the stationary covariance matrix used for daily state initialisation.
+
+\section{Interpretation of the Rolling Measures}
+For a window of \(W\) buckets,
+\begin{equation}
+SOI_{t,W}=\frac{\sum_{j=t-W+1}^{t}\widehat D_j}{\sum_{j=t-W+1}^{t}V_j}
+\end{equation}
+measures net directional imbalance over the window. Opposing bucket-level imbalances can offset each other. By contrast,
+\begin{equation}
+AVOI_{t,W}=\frac{\sum_{j=t-W+1}^{t}|\widehat D_j|}{\sum_{j=t-W+1}^{t}V_j}
+\end{equation}
+measures accumulated absolute imbalance. Opposing bucket-level imbalances do not cancel. SOI therefore captures net directional persistence, while AVOI captures the magnitude of imbalance regardless of direction.
+
+\section{Modelling Assumptions and Limitations}
+The current specification relies on the following assumptions:
+\begin{enumerate}
+\item Conditional on the latent states, buy and sell transaction arrivals are independent Poisson processes.
+\item Total arrival intensity is positive and is represented by an exponential transformation of the activity state.
+\item Relative buy and sell intensity is represented by a logistic transformation of the directional state.
+\item Transaction sizes are positive random marks with finite first and second moments.
+\item The initial specification uses a common transaction-size distribution for buy and sell arrivals.
+\item The latent states follow correlated OU processes within each trading day.
+\item The daily filter is reinitialised using the stationary state distribution.
+\item Overnight state evolution is not explicitly modelled.
+\item BVC provides an estimate of aggregate signed volume rather than observed aggressor-side volume.
+\item The Gaussian signed-volume observation is a moment-matched approximation to the compound-Poisson moments.
+\item Bucket durations are endogenous under volume-time aggregation and are not independent measurements of activity.
+\item Filtered states are model-based estimates and should be interpreted alongside their uncertainty and observed flow measures.
+\end{enumerate}
+These assumptions define a tractable starting specification. Their empirical adequacy should be examined through residual diagnostics, simulation recovery, sensitivity analysis and out-of-sample evaluation.
+
+\section*{Acknowledgements}
+[Add acknowledgements, funding information and required disclosures.]
+
+\section*{Declaration of Generative AI Use}
+During the preparation of this manuscript, the authors used ChatGPT and OpenCode (Muse Ember1.1)
+to assist in editing the text, and reviewing the code used to produce the numerical figures. All mathematical results and exposition were independently verified by the authors, who take full responsibility for the content of the publication.
+
+\bibliographystyle{unsrtnat}
+\bibliography{reference}
+\end{document}

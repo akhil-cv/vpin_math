@@ -291,6 +291,94 @@ def get_kdb_trades(qconn, ticker: str, start: str, end: str) -> pd.DataFrame:
     return res.pd() if hasattr(res, "pd") else res.to_pandas()
 
 
+def _parse_date_value(value) -> "object":
+    """Parse ddmmyyyy / yyyy-mm-dd / yyyy.mm.dd into a datetime.date."""
+    from datetime import datetime
+
+    value = str(value).strip()
+    for fmt in ("%d%m%Y", "%Y-%m-%d", "%Y.%m.%d"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognised date {value!r}; use ddmmyyyy or yyyy-mm-dd.")
+
+
+def _chunk_ranges(start, end, chunk_days: int) -> list[tuple[str, str]]:
+    """Split [start, end] into consecutive (start, end) ISO date chunks."""
+    from datetime import timedelta
+
+    if chunk_days is None or int(chunk_days) <= 0:
+        raise ValueError("chunk_days must be a positive integer")
+    cur = _parse_date_value(start)
+    last = _parse_date_value(end)
+    if cur > last:
+        raise ValueError("start date must not exceed end date")
+    ranges = []
+    while cur <= last:
+        chunk_end = min(cur + timedelta(days=int(chunk_days) - 1), last)
+        ranges.append((cur.isoformat(), chunk_end.isoformat()))
+        cur = chunk_end + timedelta(days=1)
+    return ranges
+
+
+def load_nse_trades_kdb_chunked(
+    symbols: str | list[str],
+    start: str,
+    end: str,
+    host: str = "localhost",
+    port: int = 5002,
+    session_start: str | None = "09:15:00",
+    session_end: str | None = "15:30:00",
+    include_session_end: bool = True,
+    chunk_days: int = 7,
+    progress: bool = True,
+    qconn=None,
+) -> pd.DataFrame:
+    """Chunked kdb load: query + standardise per date chunk (progress bar if tqdm present).
+
+    Avoids materialising the whole multi-month result (and its copy) at once;
+    each chunk is standardised to canonical schema before moving on.
+    """
+    if isinstance(symbols, str):
+        symbols = [symbols]
+    ranges = _chunk_ranges(start, end, chunk_days)
+    own_connection = qconn is None
+    q = connect_kdb(host, port) if own_connection else qconn
+    bar = None
+    if progress:
+        try:
+            from tqdm.auto import tqdm as _tqdm
+
+            bar = _tqdm(total=len(symbols) * len(ranges), desc="kdb chunks", unit="chunk")
+        except Exception:  # noqa: BLE001 - fall back to prints
+            bar = None
+    frames = []
+    try:
+        for ticker in symbols:
+            for chunk_start, chunk_end in ranges:
+                raw = get_kdb_trades(q, ticker, chunk_start, chunk_end)
+                if not raw.empty:
+                    frames.append(standardise_trades(
+                        raw, "NSE", session_start=session_start,
+                        session_end=session_end, include_session_end=include_session_end))
+                if bar is not None:
+                    bar.update(1)
+                    bar.set_postfix(ticker=ticker, chunk=f"{chunk_start}..{chunk_end}",
+                                    rows=sum(len(f) for f in frames))
+                elif progress:
+                    print(f"[kdb] {ticker} {chunk_start}..{chunk_end}: "
+                          f"{len(raw)} raw rows, cumulative {sum(len(f) for f in frames):,}", flush=True)
+    finally:
+        if bar is not None:
+            bar.close()
+        if own_connection:
+            q.close()
+    if not frames:
+        raise ValueError(f"No kdb trades for symbols={symbols} in {start}..{end}.")
+    return pd.concat(frames, ignore_index=True)
+
+
 def load_nse_trades_kdb(
     symbols: str | list[str],
     start: str,
@@ -301,13 +389,22 @@ def load_nse_trades_kdb(
     session_end: str | None = "15:30:00",
     include_session_end: bool = True,  # matches VPIN's inclusive UTC window
     qconn=None,
+    chunk_days: int | None = None,
+    progress: bool = False,
 ) -> pd.DataFrame:
     """Load NSE trades from kdb+ and return canonical trade data.
 
     `start`/`end` accept VPIN-style `ddmmyyyy` or ISO `yyyy-mm-dd`.
     Session bounds are exchange-local (Asia/Kolkata) wall times; the VPIN
     engine expresses the same window as 03:45-10:00 UTC.
+    With chunk_days set, delegates to load_nse_trades_kdb_chunked (progress bar).
     """
+    if chunk_days:
+        return load_nse_trades_kdb_chunked(
+            symbols, start, end, host=host, port=port,
+            session_start=session_start, session_end=session_end,
+            include_session_end=include_session_end, chunk_days=int(chunk_days),
+            progress=progress, qconn=qconn)
     if isinstance(symbols, str):
         symbols = [symbols]
     own_connection = qconn is None

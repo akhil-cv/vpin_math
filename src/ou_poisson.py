@@ -57,7 +57,11 @@ class OuPoissonConfig:
     # Block-anchor forecasts + causal deviation breaches (forecasts.py)
     forecast_steps: tuple[int, ...] = (1, 5, 15)
     forecast_y_col: str = "signed_imbalance"  # normalised imbalance D_hat/volume in [-1, 1]
-    forecast_dt_mode: str = "actual"  # "actual" realised dt clock, or "median"
+    forecast_dt_mode: str = "target"  # "target" fixed target duration; actual/median are pseudo-forecasts
+    forecast_target_dt: float = 1.0  # fixed ex-ante duration, in time_unit
+    forecast_samples: int = 4000
+    forecast_seed: int = 1729
+    forecast_extreme_threshold: float = 0.8
     breach_quantile: float = 0.90     # causal rolling quantile of |deviation_h{h}|
     breach_window: int = 250
     breach_min_periods: int = 50

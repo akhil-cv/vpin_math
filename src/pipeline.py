@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import time
 import subprocess
 import sys
 from copy import deepcopy
@@ -27,7 +28,7 @@ try:
     from .imbalance import add_rolling_outputs
     from .ou_poisson import OuPoissonConfig
     from .estimation import fit_ou_poisson_qml
-    from .diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, model_diagnostics_summary, summarize_series
+    from .diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, forecast_calibration, model_diagnostics_summary, summarize_series
     from .forecasts import add_block_forecasts, add_deviation_breaches, add_expected_buy_sell, add_scaled_signed_volume
     from .plots import plot_buy_sell, plot_horizon_forecast, plot_return_kde, plot_return_ppqq, plot_rolling_soi_vpin, plot_state_price, plot_states, summarize_returns
 except ImportError:
@@ -38,7 +39,7 @@ except ImportError:
     from imbalance import add_rolling_outputs
     from ou_poisson import OuPoissonConfig
     from estimation import fit_ou_poisson_qml
-    from diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, model_diagnostics_summary, summarize_series
+    from diagnostics import activity_validation, add_model_rolling_outputs, forecast_scores, forecast_calibration, model_diagnostics_summary, summarize_series
     from forecasts import add_block_forecasts, add_deviation_breaches, add_expected_buy_sell, add_scaled_signed_volume
     from plots import plot_buy_sell, plot_horizon_forecast, plot_return_kde, plot_return_ppqq, plot_rolling_soi_vpin, plot_state_price, plot_states, summarize_returns
 
@@ -108,6 +109,14 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
     output_root.mkdir(parents=True, exist_ok=True)
     symbol_label = str((config["data"].get("symbols") or ["unknown"])[0])
 
+    _t_stage = time.perf_counter()
+
+    def _stage_done(label):
+        nonlocal _t_stage
+        now = time.perf_counter()
+        print(f"[{symbol_label}] stage {label}: {now - _t_stage:.1f}s", flush=True)
+        _t_stage = now
+
     # 1. Trades (kdb or file).
     ds = dict(config["data"])
     if ds.get("source") == "kdb":
@@ -117,7 +126,9 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
             host=ds.get("host", "localhost"), port=int(ds.get("port", 5002)),
             session_start=ds.get("session_start", "09:15:00"),
             session_end=ds.get("session_end", "15:30:00"),
-            include_session_end=bool(ds.get("include_session_end", True)))
+            include_session_end=bool(ds.get("include_session_end", True)),
+            chunk_days=int(ds.get("chunk_days", 7)),
+            progress=bool(config.get("model", {}).get("progress", True)))
     else:
         trades = load_trades(path=ds["path"], exchange=ds["exchange"],
                              columns=ds.get("columns"),
@@ -125,6 +136,7 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
                              session_end=ds.get("session_end"),
                              include_session_end=bool(ds.get("include_session_end", False)))
     data_summary = validate_trades(trades)
+    _stage_done(f"trades loaded ({len(trades):,} rows)")
 
     # 2. Clocks (all built; the model fits config["model"]["series"] only).
     cs = dict(config.get("clocks", {}))
@@ -135,9 +147,11 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
             session_minutes_per_day=cs.get("session_minutes_per_day", 375))
         cs["derived_params"] = derived_params
     clocks = build_clocks(trades, **cs)
+    _stage_done(f"clocks built ({len(clocks)} series)")
 
     # 3. BVC.
     bvc_results = run_bvc(clocks, **dict(config.get("bvc", {})))
+    _stage_done("BVC done")
 
     # 3b. Return-distribution diagnostics per built series (PNGs + stats CSV).
     _save_return_plots = config.get("output", {}).get(
@@ -172,6 +186,8 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
     model_settings = dict(config["model"])
     _fc_cfg = model_settings.pop("forecasts", {}) or {}
     _fc_map = {"horizons": "forecast_steps", "y_col": "forecast_y_col", "dt_mode": "forecast_dt_mode",
+               "target_dt": "forecast_target_dt", "samples": "forecast_samples",
+               "seed": "forecast_seed", "extreme_threshold": "forecast_extreme_threshold",
                "breach_quantile": "breach_quantile", "breach_window": "breach_window",
                "breach_min_periods": "breach_min_periods"}
     for _k, _v in _fc_cfg.items():
@@ -232,9 +248,20 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
               f"filter={ou_config.filter_method}, c_delta_mode={ou_config.c_delta_mode}) ...", flush=True)
         result, params, starts = fit_ou_poisson_qml(frame, ou_config)
         params["volume_target"] = float(volume_targets[name])
+        target_dt = ou_config.forecast_target_dt
+        if name.startswith("volume_"):
+            try:
+                target_dt = float(interval_minutes(name.split("_", 1)[1])) * (
+                    60.0 if ou_config.time_unit == "seconds" else 1.0)
+            except ValueError:
+                pass
+        params["forecast_target_dt"] = float(target_dt)
         result = add_block_forecasts(result, params, horizons=tuple(ou_config.forecast_steps),
                                      y_col=ou_config.forecast_y_col, dt_mode=ou_config.forecast_dt_mode,
-                                     m1=m1)
+                                     m1=m1, m2=m2, n_samples=ou_config.forecast_samples,
+                                     seed=ou_config.forecast_seed,
+                                     extreme_threshold=ou_config.forecast_extreme_threshold,
+                                     target_dt=target_dt)
         result = add_deviation_breaches(result, horizons=tuple(ou_config.forecast_steps),
                                         quantile=float(ou_config.breach_quantile),
                                         window=int(ou_config.breach_window),
@@ -309,7 +336,8 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
     for _name in series_list:
         try:
             _sc = forecast_scores(ou_results[_name],
-                                  horizons=tuple(ou_parameters[_name].get("forecast_steps", (1, 5, 15))))
+                                  horizons=tuple(ou_parameters[_name].get("forecast_steps", (1, 5, 15))),
+                                  extreme_threshold=float(ou_parameters[_name].get("forecast_extreme_threshold", .8)))
             _sc.insert(0, "series", _name)
             _score_parts.append(_sc)
         except Exception:  # noqa: BLE001
@@ -317,6 +345,17 @@ def run_pipeline(config: Mapping[str, Any]) -> dict[str, Any]:
     if _score_parts:
         pd.concat(_score_parts, ignore_index=True).to_csv(output_root / "forecast_scores.csv", index=False)
         saved["forecast_scores_csv"] = str(output_root / "forecast_scores.csv")
+    _cal_parts = []
+    for _name in series_list:
+        _cal = forecast_calibration(
+            ou_results[_name], horizons=tuple(ou_parameters[_name].get("forecast_steps", (1, 5, 15))),
+            extreme_threshold=float(ou_parameters[_name].get("forecast_extreme_threshold", .8)))
+        if len(_cal):
+            _cal.insert(0, "series", _name)
+            _cal_parts.append(_cal)
+    if _cal_parts:
+        pd.concat(_cal_parts, ignore_index=True).to_csv(output_root / "forecast_calibration.csv", index=False)
+        saved["forecast_calibration_csv"] = str(output_root / "forecast_calibration.csv")
     if return_stats_rows:
         pd.DataFrame(return_stats_rows).to_csv(output_root / "return_distribution_stats.csv", index=False)
         saved["return_distribution_stats"] = str(output_root / "return_distribution_stats.csv")

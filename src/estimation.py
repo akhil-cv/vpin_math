@@ -142,10 +142,20 @@ def fit_ou_poisson_qml(frame: pd.DataFrame, config: OuPoissonConfig):
             theta0 = theta0 + rng.normal(0.0, 0.35, size=len(theta0))
             theta0 = pack(unpack(theta0, keys, base), keys)  # re-clip to valid range
         _iter = {"n": 0}
+        _bar = None
+        if config.progress:
+            try:
+                from tqdm.auto import tqdm as _tqdm
 
-        def _progress(xk, _iter=_iter, _s=s):
+                _bar = _tqdm(total=int(config.maxiter), desc=f"start {s + 1}/{n_starts}", leave=False)
+            except Exception:  # noqa: BLE001 - fall back to prints
+                _bar = None
+
+        def _progress(xk, _iter=_iter, _s=s, _bar=_bar):
             _iter["n"] += 1
-            if config.progress and _iter["n"] % max(1, int(config.progress_every)) == 0:
+            if _bar is not None:
+                _bar.update(1)
+            elif config.progress and _iter["n"] % max(1, int(config.progress_every)) == 0:
                 print(f"  [fit {config.model}/{config.filter_method}] start {_s + 1}/{n_starts} "
                       f"iter {_iter['n']}", flush=True)
 
@@ -155,6 +165,8 @@ def fit_ou_poisson_qml(frame: pd.DataFrame, config: OuPoissonConfig):
         fit = minimize(_objective, theta0, args=(keys, base, calib, config),
                        method="L-BFGS-B", options={"maxiter": int(config.maxiter)},
                        callback=_progress)
+        if _bar is not None:
+            _bar.close()
         if config.progress:
             print(f"  [fit] start {s + 1}/{n_starts} done: nll={float(fit.fun):.2f} "
                   f"success={bool(fit.success)} nit={int(getattr(fit, 'nit', 0))}", flush=True)
@@ -182,6 +194,10 @@ def fit_ou_poisson_qml(frame: pd.DataFrame, config: OuPoissonConfig):
         "forecast_steps": [int(h) for h in config.forecast_steps],
         "forecast_y_col": config.forecast_y_col,
         "forecast_dt_mode": config.forecast_dt_mode,
+        "forecast_target_dt": float(config.forecast_target_dt),
+        "forecast_samples": int(config.forecast_samples),
+        "forecast_seed": int(config.forecast_seed),
+        "forecast_extreme_threshold": float(config.forecast_extreme_threshold),
         "breach_quantile": float(config.breach_quantile),
         "breach_window": int(config.breach_window),
         "breach_min_periods": int(config.breach_min_periods),

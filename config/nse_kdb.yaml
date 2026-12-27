@@ -9,6 +9,7 @@ defaults:
     port: 5002
     start: "03012022"          # COMMON start/end for every stock (ddmmyyyy, inclusive)
     end: "07092022"
+    chunk_days: 7              # kdb load chunk size (days) with progress bar
     session_start: "09:15:00"  # IST (= 03:45 UTC)
     session_end: "15:30:00"
     include_session_end: true
@@ -41,14 +42,18 @@ defaults:
     maxiter: 200
     n_starts: 4                  # deterministic seeded multi-start L-BFGS-B
     seed: 42
-    reset_daily: true            # filter re-initialised at stationary mean each day
+    reset_daily: false            # filter re-initialised at stationary mean each day
     c_delta_mode: anchored         # anchored: c_delta=log(V_target/m1) fixed; free: estimate it
     progress: true               # print optimiser progress (per start / every N iterations)
     progress_every: 10
     forecasts:                   # block-anchor h=1/5/15 on normalised imbalance y=D_hat/volume
       horizons: [1, 5, 15]
       y_col: signed_imbalance
-      dt_mode: actual            # actual realised dt clock ("median" = constant median dt step)
+      dt_mode: target            # fixed ex-ante duration; actual/median are conditional pseudo-forecasts
+      target_dt: 1.0              # target duration in model.time_unit
+      samples: 4000
+      seed: 1729
+      extreme_threshold: 0.8
       breach_quantile: 0.90      # causal rolling q90 of |deviation_h{h}|
       breach_window: 250
       breach_min_periods: 50
@@ -70,52 +75,52 @@ defaults:
 
 # Stock list copied from C:\GIT\VPIN\NSE_engine\tickers.txt (same as VPIN_Latent).
 symbols:
-  - ADANIENT
-  - ADANIPORTS
-  - APOLLOHOSP
-  - ASIANPAINT
-  - AXISBANK
-  - BAJAJ-AUTO
-  - BAJFINANCE
-  - BAJAJFINSV
-  - BEL
-  - BHARTIARTL
-  - BSE
-  - CIPLA
-  - COALINDIA
-  - DRREDDY
-  - EICHERMOT
-  - ETERNAL
-  - GRASIM
-  - HCLTECH
+  # - ADANIENT
+  # - ADANIPORTS
+  # - APOLLOHOSP
+  # - ASIANPAINT
+  # - AXISBANK
+  # - BAJAJ-AUTO
+  # - BAJFINANCE
+  # - BAJAJFINSV
+  # - BEL
+  # - BHARTIARTL
+  # - BSE
+  # - CIPLA
+  # - COALINDIA
+  # - DRREDDY
+  # - EICHERMOT
+  # - ETERNAL
+  # - GRASIM
+  # - HCLTECH
   - HDFCBANK
-  - HDFCLIFE
-  - HINDUNILVR
-  - ICICIBANK
-  - INFY
-  - INDIGO
-  - ITC
-  - JIOFIN
-  - JSWSTEEL
-  - KOTAKBANK
-  - LT
-  - M&M
-  - MARUTI
-  - MAXHEALTH
-  - NESTLEIND
-  - NTPC
-  - ONGC
-  - POWERGRID
+  # - HDFCLIFE
+  # - HINDUNILVR
+  # - ICICIBANK
+  # - INFY
+  # - INDIGO
+  # - ITC
+  # - JIOFIN
+  # - JSWSTEEL
+  # - KOTAKBANK
+  # - LT
+  # - M&M
+  # - MARUTI
+  # - MAXHEALTH
+  # - NESTLEIND
+  # - NTPC
+  # - ONGC
+  # - POWERGRID
   - RELIANCE
-  - SBILIFE
-  - SHRIRAMFIN
-  - SBIN
-  - SUNPHARMA
-  - TCS
-  - TATACONSUM
-  - TMPV
-  - TATASTEEL
-  - TECHM
-  - TITAN
-  - TRENT
-  - ULTRACEMCO
+  # - SBILIFE
+  # - SHRIRAMFIN
+  # - SBIN
+  # - SUNPHARMA
+  # - TCS
+  # - TATACONSUM
+  # - TMPV
+  # - TATASTEEL
+  # - TECHM
+  # - TITAN
+  # - TRENT
+  # - ULTRACEMCO

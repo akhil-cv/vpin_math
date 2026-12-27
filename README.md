@@ -34,7 +34,7 @@ Flat modules under `src/` (add `src` to `sys.path`, import directly):
 | `filter_ukf.py` | UKF (default) / EKF Gaussian quasi-filter, innovations, quasi-nll |
 | `estimation.py` | Transforms, initial values, multi-start L-BFGS-B calibration |
 | `imbalance.py` | Rolling SOI (signed, primary) and VPIN-style (absolute, secondary) |
-| `forecasts.py` | Block-anchor forecasts h=1/5/15 on normalised imbalance + causal q90 deviation breaches |
+| `forecasts.py` | Joint OU predictive distributions, normalized and D-unit forecasts, causal q90 deviation breaches |
 | `simulation.py` | Synthetic OU–Poisson DGP + parameter-recovery experiments |
 | `diagnostics.py` | Level diagnostics L1 activity → L2 directional → L3 buy/sell volumes → L4 imbalance → L5 rolling SOI/VPIN-style, plus roll-up summary |
 | `plots.py` | Price/state/duration/rolling/residual/return panels (gapless bucket axis) |
@@ -111,7 +111,7 @@ print({k: len(v) for k, v in results["ou_poisson"].items()})
 ```
 buckets.parquet | bvc.parquet | model_frame.parquet | rolling.parquet
 ou_poisson_state.parquet        # filtered X/A, fitted/predicted D, innovations, residuals,
-                                # fc_h{1,5,15} + deviation_h{h} + causal-q90 breaches
+                                # plugin fc_h*, predictive fc_mean/quantiles/probabilities + breaches
 optimizer_starts.csv            # every multi-start result
 ou_poisson_parameters.json      # per-series params + half-lives + convergence
 mark_moments.json / mark_moments_daily.csv
@@ -119,6 +119,39 @@ diagnostics_summary.csv
 run_summary.json | run_manifest.json   # git commit, config hash, seed, versions
 plots/<series>/...              # state-price, states, rolling SOI/VPIN, per-horizon forecast-vs-actual
 ```
+
+### Predictive forecasts
+
+Forecast distributions start from the UKF filtered joint mean and covariance,
+propagate both OU states with the exact transition covariance (including the
+cross-covariance), then draw signed-volume observations from the existing
+moment-matched Gaussian approximation. `fc_h{h}` remains the legacy plug-in
+forecast. `fc_plugin_h{h}` applies `tanh` to the mean state propagated under
+the same duration convention as the distribution, for an apples-to-apples
+comparison. `fc_tanh_mean_h{h}` separately reports the integrated directional
+mean E[tanh(X/2)], so it can be compared directly with the tanh of the
+predictive mean state. Distribution summaries use `fc_mean_h{h}`, `fc_median_h{h}`,
+quantiles, sign/extreme probabilities, and D-unit summaries. `forecast_scores.csv`
+includes interval coverage and widths, quantile-based approximate CRPS,
+Gaussian approximate log score, Brier scores, and plug-in/integrated RMSE;
+`forecast_calibration.csv` contains extreme-event reliability bins.
+`fcD_var_observation_h{h}` and `fcD_var_state_h{h}` retain the two terms in
+the law of total variance; `fcD_var_total_h{h}` is their simulated combined
+variance (up to Monte Carlo error).
+The existing breach marker means the absolute residual from the legacy
+plug-in forecast exceeded the causal rolling quantile of prior absolute
+residuals at the configured level; its threshold is shifted by one row.
+
+The default `forecasts.dt_mode: target` uses the nominal interval encoded by
+fixed-volume series names (1, 5, or 15 minutes), or configured `target_dt` for
+other series, at each future step and fixed `volume_target` for normalized
+imbalance. It is an operational convention available at forecast time. Modes
+`actual` and `median` are retained for conditional/pseudo-forecasts; `actual`
+uses realized future bucket durations. `fc_duration_mode_h{h}` records the
+chosen duration convention. Gaussian signed-volume draws are
+unbounded, so `fc_outside_bounds_h{h}` reports the fraction outside the BVC
+range instead of clipping samples. These forecasts describe the approximation,
+not true aggressor-side volume.
 
 ## Interpretation
 

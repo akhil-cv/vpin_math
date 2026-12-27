@@ -349,7 +349,29 @@ def plot_horizon_forecast(df: pd.DataFrame, horizon: int, symbol: str | None = N
     price_ax.set_title("Price (candles) + Close")
 
     fc_ax.plot(x, df[y_col], color="0.35", lw=0.9, alpha=0.6, label="Actual y (D_hat/volume)")
-    fc_ax.plot(x, df[f"fc_h{h}"], color="tab:red", lw=1.4, label=f"Block forecast {h}p")
+    mean_col, median_col = f"fc_mean_h{h}", f"fc_median_h{h}"
+    q05_col, q95_col = f"fc_q05_h{h}", f"fc_q95_h{h}"
+    q01_col, q99_col = f"fc_q01_h{h}", f"fc_q99_h{h}"
+    if all(c in df.columns for c in (q01_col, q99_col)):
+        fc_ax.fill_between(x, pd.to_numeric(df[q01_col], errors="coerce"),
+                           pd.to_numeric(df[q99_col], errors="coerce"),
+                           color="tab:blue", alpha=.10, label="98% predictive interval")
+    if all(c in df.columns for c in (q05_col, q95_col)):
+        fc_ax.fill_between(x, pd.to_numeric(df[q05_col], errors="coerce"),
+                           pd.to_numeric(df[q95_col], errors="coerce"),
+                           color="tab:blue", alpha=.20, label="90% predictive interval")
+    if mean_col in df.columns:
+        fc_ax.plot(x, df[mean_col], color="tab:red", lw=1.4, label="Integrated predictive mean")
+        if median_col in df.columns:
+            fc_ax.plot(x, df[median_col], color="tab:purple", lw=1.1, ls=":",
+                       label="Predictive median")
+        # The previous point forecast remains visible to compare plug-in and
+        # integrated means, including in samples where the two nearly agree.
+        plugin_col = f"fc_plugin_h{h}" if f"fc_plugin_h{h}" in df.columns else f"fc_h{h}"
+        fc_ax.plot(x, df[plugin_col], color="tab:gray", lw=.9, ls="--",
+                   alpha=.8, label="Plug-in state forecast")
+    else:
+        fc_ax.plot(x, df[f"fc_h{h}"], color="tab:red", lw=1.4, label=f"Block forecast {h}p")
     if "X_pred" in df.columns and h == 1:
         fc_ax.plot(x, np.tanh(pd.to_numeric(df["X_pred"], errors="coerce") / 2.0),
                    color="tab:blue", lw=0.9, ls="--", alpha=0.7, label="1-step predicted tanh(X/2)")
@@ -370,7 +392,17 @@ def plot_horizon_forecast(df: pd.DataFrame, horizon: int, symbol: str | None = N
         dev_ax.scatter(x[toxic], df[f"deviation_h{h}"].to_numpy(float)[toxic],
                        color="tab:red", s=20, label=f"Breach ({h}p)")
     dev_ax.set_ylabel(f"Deviation (h={h})"); dev_ax.set_title("Signed deviation with causal q90 band")
-    dev_ax.legend(loc="best", fontsize=8, ncol=2)
+    prob_col = f"fc_prob_extreme_h{h}"
+    if prob_col in df.columns:
+        prob_ax = dev_ax.twinx()
+        prob_ax.plot(x, df[prob_col], color="tab:orange", lw=1.0, alpha=.85,
+                     label="P(|imbalance| > threshold)")
+        prob_ax.set_ylim(0, 1); prob_ax.set_ylabel("Extreme-event probability")
+        h1, l1 = dev_ax.get_legend_handles_labels()
+        h2, l2 = prob_ax.get_legend_handles_labels()
+        dev_ax.legend(h1 + h2, l1 + l2, loc="best", fontsize=8, ncol=2)
+    else:
+        dev_ax.legend(loc="best", fontsize=8, ncol=2)
     _draw_day_lines(axes, boundaries)
     return _finish(fig, axes, x, tick_pos, tick_labels,
                    title or f"{df['symbol'].iloc[0]}: {h}p forecast vs actual",

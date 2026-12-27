@@ -54,7 +54,9 @@ def _run_one_day(y: np.ndarray, dt: np.ndarray, valid: np.ndarray,
     out = {k: np.full(n, np.nan) for k in
            ("X_pred", "A_pred", "X_filt", "A_filt", "mu_D_pred", "mu_D_filt",
             "var_D_pred", "var_D_filt", "innov_logdt_z", "innov_D_z",
-            "residual_D", "std_residual_D", "filter_nll")}
+            "residual_D", "std_residual_D", "filter_nll",
+            "P_pred_xx", "P_pred_xa", "P_pred_aa",
+            "P_filt_xx", "P_filt_xa", "P_filt_aa")}
     nll = 0.0
     for i in range(n):
         dti = float(dt[i]) if np.isfinite(dt[i]) and dt[i] > 0 else 0.0
@@ -65,6 +67,8 @@ def _run_one_day(y: np.ndarray, dt: np.ndarray, valid: np.ndarray,
             x_pred = mean_tr + phi @ x_filt
             P_pred = _psd(phi @ P_filt @ phi.T + Q)
         out["X_pred"][i], out["A_pred"][i] = x_pred
+        out["P_pred_xx"][i], out["P_pred_xa"][i], out["P_pred_aa"][i] = (
+            P_pred[0, 0], P_pred[0, 1], P_pred[1, 1])
         mu_pred_obs = observation_mean(x_pred, dti if dti > 0 else 1.0, m1, c_delta)
         out["mu_D_pred"][i] = mu_pred_obs[1]
         R_pred = observation_cov(x_pred[1], dti if dti > 0 else 1.0, m2, r_d, r_delta)
@@ -73,6 +77,8 @@ def _run_one_day(y: np.ndarray, dt: np.ndarray, valid: np.ndarray,
         if not valid[i] or dti == 0.0:
             x_filt, P_filt = x_pred, P_pred
             out["X_filt"][i], out["A_filt"][i] = x_filt
+            out["P_filt_xx"][i], out["P_filt_xa"][i], out["P_filt_aa"][i] = (
+                P_filt[0, 0], P_filt[0, 1], P_filt[1, 1])
             mu_f = observation_mean(x_filt, dti if dti > 0 else 1.0, m1, c_delta)
             out["mu_D_filt"][i] = mu_f[1]
             out["var_D_filt"][i] = observation_cov(x_filt[1], dti if dti > 0 else 1.0, m2, r_d, r_delta)[1, 1]
@@ -114,6 +120,8 @@ def _run_one_day(y: np.ndarray, dt: np.ndarray, valid: np.ndarray,
         out["innov_logdt_z"][i], out["innov_D_z"][i] = z[0], z[1]
         out["filter_nll"][i] = row_nll
         out["X_filt"][i], out["A_filt"][i] = x_filt
+        out["P_filt_xx"][i], out["P_filt_xa"][i], out["P_filt_aa"][i] = (
+            P_filt[0, 0], P_filt[0, 1], P_filt[1, 1])
         mu_f = observation_mean(x_filt, dti, m1, c_delta)
         out["mu_D_filt"][i] = mu_f[1]
         var_f = observation_cov(x_filt[1], dti, m2, r_d, r_delta)[1, 1]
@@ -145,7 +153,9 @@ def filter_frame(frame: pd.DataFrame, params: dict, m1: float, m2: float,
 
     keys = ("X_pred", "A_pred", "X_filt", "A_filt", "mu_D_pred", "mu_D_filt",
             "var_D_pred", "var_D_filt", "innov_logdt_z", "innov_D_z",
-            "residual_D", "std_residual_D", "filter_nll")
+            "residual_D", "std_residual_D", "filter_nll",
+            "P_pred_xx", "P_pred_xa", "P_pred_aa",
+            "P_filt_xx", "P_filt_xa", "P_filt_aa")
     cols = {k: np.full(len(df), np.nan) for k in keys}
     total_nll = 0.0
     groups = [("all", np.arange(len(df)))] if not reset_daily else \

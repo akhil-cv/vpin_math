@@ -173,7 +173,7 @@ def activity_validation(frame: pd.DataFrame, m1: float | None = None,
 
 
 def forecast_scores(frame: pd.DataFrame, horizons=(1, 5, 15), y_col: str = "signed_imbalance",
-                    split_col: str | None = "split") -> pd.DataFrame:
+                    split_col: str | None = "split", extreme_threshold: float = 0.8) -> pd.DataFrame:
     """Per-horizon forecast-vs-actual scores (identical rows per horizon).
 
     y is normalised bucket imbalance; fc_h{h} comes from forecasts.py.
@@ -206,6 +206,95 @@ def forecast_scores(frame: pd.DataFrame, horizons=(1, 5, 15), y_col: str = "sign
                 "breach_rate": float(pd.to_numeric(frame.loc[idx, br_col], errors="coerce")[ok].mean())
                 if br_col in frame.columns else np.nan,
             })
+            # Distribution scores use one common set of rows with complete
+            # predictive summaries. CRPS is approximated from the reported
+            # 1/5/50/95/99% quantiles; log score uses a Gaussian fitted to q05/q95.
+            pred_col = f"fc_mean_h{h}"
+            q_cols = {q: f"fc_q{int(q * 100):02d}_h{h}" for q in (.05, .95, .01, .99)}
+            med_col = f"fc_median_h{h}"
+            ppos_col, pneg_col, pext_col = (f"fc_prob_positive_h{h}", f"fc_prob_negative_h{h}",
+                                            f"fc_prob_extreme_h{h}")
+            if pred_col in frame.columns:
+                dist = pd.DataFrame({"y": sub_y, "mean": pd.to_numeric(frame.loc[idx, pred_col], errors="coerce"),
+                                     "median": pd.to_numeric(frame.loc[idx, med_col], errors="coerce")
+                                     if med_col in frame.columns else np.nan,
+                                     "q05": pd.to_numeric(frame.loc[idx, q_cols[.05]], errors="coerce")
+                                     if q_cols[.05] in frame.columns else np.nan,
+                                     "q95": pd.to_numeric(frame.loc[idx, q_cols[.95]], errors="coerce")
+                                     if q_cols[.95] in frame.columns else np.nan,
+                                     "q01": pd.to_numeric(frame.loc[idx, q_cols[.01]], errors="coerce")
+                                     if q_cols[.01] in frame.columns else np.nan,
+                                     "q99": pd.to_numeric(frame.loc[idx, q_cols[.99]], errors="coerce")
+                                     if q_cols[.99] in frame.columns else np.nan,
+                                     "p_pos": pd.to_numeric(frame.loc[idx, ppos_col], errors="coerce")
+                                     if ppos_col in frame.columns else np.nan,
+                                     "p_neg": pd.to_numeric(frame.loc[idx, pneg_col], errors="coerce")
+                                     if pneg_col in frame.columns else np.nan,
+                                     "p_ext": pd.to_numeric(frame.loc[idx, pext_col], errors="coerce")
+                                     if pext_col in frame.columns else np.nan})
+                dok = dist.notna().all(axis=1)
+                d = dist.loc[dok]
+                if len(d):
+                    actual = d["y"].to_numpy(float)
+                    qgrid = np.array([.01, .05, .50, .95, .99])
+                    qmat = d[["q01", "q05", "median", "q95", "q99"]].to_numpy(float)
+                    pinball = np.maximum(qgrid * (actual[:, None] - qmat),
+                                         (qgrid - 1.0) * (actual[:, None] - qmat))
+                    crps = 2.0 * np.trapezoid(pinball, qgrid, axis=1)
+                    sd = np.maximum((d["q95"].to_numpy(float) - d["q05"].to_numpy(float)) / 3.289707,
+                                    1e-9)
+                    z = (actual - d["mean"].to_numpy(float)) / sd
+                    log_score = .5 * np.log(2.0 * np.pi * sd * sd) + .5 * z * z
+                    extreme = (np.abs(actual) > float(extreme_threshold)).astype(float)
+                    rows[-1].update({
+                        "predictive_n": int(len(d)),
+                        "coverage_90": float(np.mean((actual >= d["q05"]) & (actual <= d["q95"]))),
+                        "width_90": float(np.mean(d["q95"] - d["q05"])),
+                        "coverage_98": float(np.mean((actual >= d["q01"]) & (actual <= d["q99"]))),
+                        "width_98": float(np.mean(d["q99"] - d["q01"])),
+                        "crps_quantile_approx": float(np.mean(crps)),
+                        "log_score_gaussian_approx": float(np.mean(log_score)),
+                        "brier_positive": float(np.mean((d["p_pos"] - (actual > 0)) ** 2)),
+                        "brier_negative": float(np.mean((d["p_neg"] - (actual < 0)) ** 2)),
+                        "brier_extreme": float(np.mean((d["p_ext"] - extreme) ** 2)),
+                        "extreme_probability_mean": float(d["p_ext"].mean()),
+                        "extreme_observed_rate": float(extreme.mean()),
+                        "rmse_integrated": float(np.sqrt(np.mean((actual - d["mean"]) ** 2))),
+                        "rmse_zero_baseline_distribution_rows": float(np.sqrt(np.mean(actual ** 2))),
+                        "rmse_plugin": float(np.sqrt(np.mean((actual - pd.to_numeric(
+                            frame.loc[d.index, f"fc_plugin_h{h}" if f"fc_plugin_h{h}" in frame.columns else fc_col],
+                            errors="coerce")) ** 2))),
+                        "outside_bounds_pct": float(100.0 * pd.to_numeric(
+                            frame.loc[d.index, f"fc_outside_bounds_h{h}"], errors="coerce").mean())
+                            if f"fc_outside_bounds_h{h}" in frame.columns else np.nan,
+                    })
+    return pd.DataFrame(rows)
+
+
+def forecast_calibration(frame: pd.DataFrame, horizons=(1, 5, 15),
+                         y_col: str = "signed_imbalance", split_col: str | None = "split",
+                         extreme_threshold: float = 0.8, n_bins: int = 10) -> pd.DataFrame:
+    """Reliability table for predicted P(|imbalance| > threshold)."""
+    y = pd.to_numeric(frame[y_col], errors="coerce") if y_col in frame.columns else \
+        pd.to_numeric(frame["D_hat"], errors="coerce") / pd.to_numeric(frame["volume"], errors="coerce")
+    splits = frame[split_col].astype(str) if split_col and split_col in frame.columns \
+        else pd.Series("all", index=frame.index)
+    edges = np.linspace(0.0, 1.0, int(n_bins) + 1)
+    rows = []
+    for h in horizons:
+        col = f"fc_prob_extreme_h{int(h)}"
+        if col not in frame.columns:
+            continue
+        p = pd.to_numeric(frame[col], errors="coerce")
+        event = (y.abs() > float(extreme_threshold)).astype(float)
+        for split, idx in splits.groupby(splits, sort=False).groups.items():
+            data = pd.DataFrame({"p": p.loc[idx], "event": event.loc[idx]}).dropna()
+            data["bin"] = pd.cut(data["p"].clip(0, 1), edges, include_lowest=True, duplicates="drop")
+            for bin_name, group in data.groupby("bin", observed=True, sort=True):
+                rows.append({"horizon": int(h), "split": str(split), "probability_bin": str(bin_name),
+                             "n": int(len(group)), "predicted_probability": float(group["p"].mean()),
+                             "observed_extreme_rate": float(group["event"].mean()),
+                             "threshold": float(extreme_threshold)})
     return pd.DataFrame(rows)
 
 
